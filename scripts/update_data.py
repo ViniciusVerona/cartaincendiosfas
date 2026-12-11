@@ -482,14 +482,26 @@ def mapbiomas():
     except Exception as e:
         log('aviso: página MapBiomas', e)
     dest = download(url, os.path.join(CACHE, 'mapbiomas.zip'))
+    log('MapBiomas url', url, 'bytes', os.path.getsize(dest))
     z = zipfile.ZipFile(dest)
+    log('MapBiomas arquivos no zip:', z.namelist()[:50])
     annual, monthly = {}, {}
-    for name in z.namelist():
+    entries = [(n, z.read(n)) for n in z.namelist()]
+    for n, raw in list(entries):  # zips aninhados
+        if n.lower().endswith('.zip'):
+            zz = zipfile.ZipFile(io.BytesIO(raw))
+            log('MapBiomas zip interno', n, zz.namelist()[:50])
+            entries += [(n + '/' + m, zz.read(m)) for m in zz.namelist()]
+    for name, raw in entries:
         low = name.lower()
-        if not (low.endswith('.csv') or low.endswith('.xlsx')):
+        if low.endswith('.parquet'):
+            frames = [pd.read_parquet(io.BytesIO(raw))]
+            for df in frames:
+                log('MapBiomas tabela', name, 'colunas:', [str(c) for c in df.columns][:40]); parse_mapbiomas_table(df, annual, monthly)
             continue
-        raw = z.read(name)
-        if low.endswith('.xlsx'):
+        if not (low.endswith('.csv') or low.endswith('.xlsx') or low.endswith('.xls')):
+            continue
+        if low.endswith(('.xlsx', '.xls')):
             sheets = pd.read_excel(io.BytesIO(raw), sheet_name=None, dtype=object)
             frames = list(sheets.values())
         else:
