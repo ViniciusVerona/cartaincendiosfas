@@ -227,7 +227,7 @@ s_limite_bioma:'Limite do bioma Amazônia (INPE/TerraBrasilis ou IBGE), simplifi
 s_mapbiomas:'MapBiomas Fogo: estatísticas de área queimada mensal por território, somadas por ano para o bioma Amazônia.',
 s_cams:'Fumaça: modelo CAMS do Copernicus, consultado ao vivo pela API da Open-Meteo.',
 gen:'Dados gerados em {d}. A atualização automática roda duas vezes por dia.',
-lyrStates:'Estados',lyrMun:'Municípios',lyrTI:'Terras indígenas',lyrUC:'Unidades de conservação',focos72:'Focos em 72 h',baseDark:'Mapa escuro',baseSat:'Satélite',
+lyrBiome:'Limite do bioma',infoPoint:'Foco de calor',infoNone:'Nenhuma camada ativa neste ponto. Ligue estados, municípios, TIs ou UCs.',lyrStates:'Estados',lyrMun:'Municípios',lyrTI:'Terras indígenas',lyrUC:'Unidades de conservação',focos72:'Focos em 72 h',baseDark:'Mapa escuro',baseSat:'Satélite',
 footer:'Aliança Incêndios Florestais Zero na Amazônia · Iniciativa hospedada pela Fundação Amazônia Sustentável (FAS)',
 year:'Ano',month:'Mês',focos:'Focos',ha:'Hectares',state:'Estado',date:'Data',sensor:'Sensor',
 months:['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez']},
@@ -259,7 +259,7 @@ s_limite_bioma:'Amazon biome boundary (INPE/TerraBrasilis or IBGE), simplified, 
 s_mapbiomas:'MapBiomas Fire: monthly burned area statistics by territory, summed per year for the Amazon biome.',
 s_cams:'Smoke: Copernicus CAMS model, queried live through the Open-Meteo API.',
 gen:'Data generated on {d}. The automatic update runs twice a day.',
-lyrStates:'States',lyrMun:'Municipalities',lyrTI:'Indigenous lands',lyrUC:'Protected areas',focos72:'Hotspots in 72 h',baseDark:'Dark map',baseSat:'Satellite',
+lyrBiome:'Biome boundary',infoPoint:'Hotspot',infoNone:'No active layer at this point. Turn on states, municipalities, Indigenous lands or protected areas.',lyrStates:'States',lyrMun:'Municipalities',lyrTI:'Indigenous lands',lyrUC:'Protected areas',focos72:'Hotspots in 72 h',baseDark:'Dark map',baseSat:'Satellite',
 footer:'Zero Forest Fires in the Amazon Alliance · An initiative hosted by the Fundação Amazônia Sustentável (FAS)',
 year:'Year',month:'Month',focos:'Detections',ha:'Hectares',state:'State',date:'Date',sensor:'Sensor',
 months:['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']},
@@ -291,7 +291,7 @@ s_limite_bioma:'Límite del bioma Amazonía (INPE/TerraBrasilis o IBGE), simplif
 s_mapbiomas:'MapBiomas Fuego: estadísticas de área quemada mensual por territorio, sumadas por año para el bioma Amazonía.',
 s_cams:'Humo: modelo CAMS de Copernicus, consultado en vivo a través de la API de Open-Meteo.',
 gen:'Datos generados el {d}. La actualización automática se ejecuta dos veces al día.',
-lyrStates:'Estados',lyrMun:'Municipios',lyrTI:'Tierras indígenas',lyrUC:'Unidades de conservación',focos72:'Focos en 72 h',baseDark:'Mapa oscuro',baseSat:'Satélite',
+lyrBiome:'Límite del bioma',infoPoint:'Foco de calor',infoNone:'Ninguna capa activa en este punto. Active estados, municipios, TI o UC.',lyrStates:'Estados',lyrMun:'Municipios',lyrTI:'Tierras indígenas',lyrUC:'Unidades de conservación',focos72:'Focos en 72 h',baseDark:'Mapa oscuro',baseSat:'Satélite',
 footer:'Alianza Incendios Forestales Cero en la Amazonía · Iniciativa alojada por la Fundação Amazônia Sustentável (FAS)',
 year:'Año',month:'Mes',focos:'Focos',ha:'Hectáreas',state:'Estado',date:'Fecha',sensor:'Sensor',
 months:['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic']}
@@ -420,6 +420,17 @@ bars(ch,ys,vals,{color:'#E68F17',aria:t('mbTitle'),fmt:compact,tipfmt:function(v
 document.getElementById('mbNote').textContent=t('mbNote',{c:mb.collection||'–'});
 table(document.getElementById('tbMB'),[t('year'),t('ha')],ys.map(function(y){return [y,nf(mb.annual[y])];}));}
 
+var TDATA={},TLYR={};
+function ringHas(r,x,y){var c=false;for(var i=0,j=r.length-1;i<r.length;j=i++){var xi=r[i][0],yi=r[i][1],xj=r[j][0],yj=r[j][1];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/((yj-yi)||1e-12)+xi)c=!c;}return c;}
+function geomHas(g,x,y){var ps=g.type==='MultiPolygon'?g.coordinates:(g.type==='Polygon'?[g.coordinates]:[]);for(var i=0;i<ps.length;i++){var pl=ps[i];if(ringHas(pl[0],x,y)){var hole=false;for(var h=1;h<pl.length;h++)if(ringHas(pl[h],x,y)){hole=true;break;}if(!hole)return true;}}return false;}
+function showInfo(ll,pt){var x=ll.lng,y=ll.lat,rows=[];
+if(pt)rows.push('<div style="margin-bottom:6px"><b>'+esc(t('infoPoint'))+'</b><br>'+esc(pt[2])+' · '+esc(pt[3])+'<br>'+fdt(pt[4])+'</div>');
+[['estados','lyrStates'],['municipios','lyrMun'],['tis','lyrTI'],['ucs','lyrUC']].forEach(function(kk){var d=TDATA[kk[0]];if(!d||!map.hasLayer(d.lyr))return;
+d.g.features.forEach(function(f){if(!geomHas(f.geometry,x,y))return;var p=f.properties||{},c=p.focos72h||{};
+var ex=['categoria','esfera','grupo','no_grupo_etnico','ds_fase_ti'].filter(function(z){return p[z];}).map(function(z){return esc(p[z]);}).join(' · ');
+rows.push('<div style="margin-bottom:6px"><span style="font-size:11px;letter-spacing:.06em;text-transform:uppercase;opacity:.75">'+esc(t(kk[1]))+'</span><br><b>'+esc(p.nome||'')+'</b>'+(p.uf&&kk[0]==='municipios'?' ('+esc(p.uf)+')':'')+(ex?'<br>'+ex:'')+'<br>'+esc(t('focos72'))+': INPE '+nf(c.INPE||0)+' · NASA FIRMS '+nf(c.FIRMS||0)+'</div>');});});
+if(!rows.length)rows.push(esc(t('infoNone')));
+L.popup({maxWidth:320}).setLatLng(ll).setContent('<div style="font-size:13px;line-height:1.4">'+rows.join('')+'</div>').openOn(map);}
 /* ---------- map ---------- */
 function filteredPoints(){var P=(D.pts&&D.pts.points)||[];var src={INPE:document.getElementById('srcINPE').checked,FIRMS:document.getElementById('srcFIRMS').checked};
 var fams={};document.querySelectorAll('.fam').forEach(function(c){fams[c.value]=c.checked;});
@@ -427,10 +438,10 @@ return P.filter(function(p){return src[p[3]]&&fams[fam(p[2])];});}
 function renderMap(){var el=document.getElementById('map');var P=filteredPoints(),total=(D.pts&&D.pts.points||[]).length;
 document.getElementById('mapCount').textContent=t('mapCount',{n:nf(P.length),t:nf(total)});
 if(window.L){if(!map){map=L.map(el,{preferCanvas:true,scrollWheelZoom:false}).setView([-5,-60],5);
-var E='https://server.arcgisonline.com/ArcGIS/rest/services/';var dark=L.layerGroup([L.tileLayer(E+'Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',{attribution:'Tiles © Esri — Esri, HERE, Garmin, © OpenStreetMap contributors',maxZoom:16}),L.tileLayer(E+'Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',{maxZoom:16})]).addTo(map);var sat=L.tileLayer(E+'World_Imagery/MapServer/tile/{z}/{y}/{x}',{attribution:'Tiles © Esri — Esri, Maxar, Earthstar Geographics, GIS User Community',maxZoom:17});var bl={};bl[t('baseDark')]=dark;bl[t('baseSat')]=sat;map.createPane('terr');map.getPane('terr').style.zIndex=350;var TSTY={estados:{color:'#EEF0EA',weight:2,fill:false,opacity:.9},municipios:{color:'#B5C2A8',weight:.6,fillOpacity:0,opacity:.7},tis:{color:'#F9D062',weight:1.2,fillColor:'#F9D062',fillOpacity:.12},ucs:{color:'#82BC45',weight:1.2,fillColor:'#82BC45',fillOpacity:.12}};function terrLayer(k){var lyr=L.geoJSON(null,{pane:'terr',style:TSTY[k],onEachFeature:function(f,l){var p=f.properties||{},c=p.focos72h||{};var ex=['categoria','esfera','no_grupo_etnico','ds_fase_ti'].filter(function(x){return p[x];}).map(function(x){return esc(p[x]);}).join(' · ');l.bindTooltip('<b>'+esc(p.nome||'')+'</b>'+(p.uf&&k==='municipios'?' ('+esc(p.uf)+')':'')+(ex?'<br>'+ex:'')+'<br>'+t('focos72')+': INPE '+nf(c.INPE||0)+' · NASA FIRMS '+nf(c.FIRMS||0),{sticky:true});}});var loaded=false;lyr.on('add',function(){if(loaded)return;loaded=true;getJSON('territorios/'+k+'.geojson').then(function(g){if(g)lyr.addData(g);}).catch(function(){loaded=false;});});return lyr;}var ov={};ov[t('lyrStates')]=terrLayer('estados');ov[t('lyrMun')]=terrLayer('municipios');ov[t('lyrTI')]=terrLayer('tis');ov[t('lyrUC')]=terrLayer('ucs');ov[t('lyrStates')].addTo(map);L.control.layers(bl,ov,{collapsed:false}).addTo(map);
-if(D.biome)L.geoJSON(D.biome,{style:{color:'#EEF0EA',weight:1.5,fill:false,opacity:.8}}).addTo(map);}
+var E='https://server.arcgisonline.com/ArcGIS/rest/services/';var dark=L.layerGroup([L.tileLayer(E+'Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',{attribution:'Tiles © Esri — Esri, HERE, Garmin, © OpenStreetMap contributors',maxZoom:16}),L.tileLayer(E+'Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',{maxZoom:16})]).addTo(map);var sat=L.tileLayer(E+'World_Imagery/MapServer/tile/{z}/{y}/{x}',{attribution:'Tiles © Esri — Esri, Maxar, Earthstar Geographics, GIS User Community',maxZoom:17});var bl={};bl[t('baseDark')]=dark;bl[t('baseSat')]=sat;map.createPane('terr');map.getPane('terr').style.zIndex=350;var TSTY={estados:{color:'#EEF0EA',weight:2,fill:false,opacity:.9},municipios:{color:'#B5C2A8',weight:.6,fillOpacity:0,opacity:.7},tis:{color:'#F9D062',weight:1.2,fillColor:'#F9D062',fillOpacity:.12},ucs:{color:'#82BC45',weight:1.2,fillColor:'#82BC45',fillOpacity:.12}};function terrLayer(k){var lyr=L.geoJSON(null,{pane:'terr',style:TSTY[k],onEachFeature:function(f,l){var p=f.properties||{},c=p.focos72h||{};var ex=['categoria','esfera','no_grupo_etnico','ds_fase_ti'].filter(function(x){return p[x];}).map(function(x){return esc(p[x]);}).join(' · ');l.bindTooltip('<b>'+esc(p.nome||'')+'</b>'+(p.uf&&k==='municipios'?' ('+esc(p.uf)+')':'')+(ex?'<br>'+ex:'')+'<br>'+t('focos72')+': INPE '+nf(c.INPE||0)+' · NASA FIRMS '+nf(c.FIRMS||0),{sticky:true});}});var loaded=false;lyr.on('add',function(){if(loaded)return;loaded=true;getJSON('territorios/'+k+'.geojson').then(function(g){if(g){lyr.addData(g);TDATA[k]={g:g,lyr:lyr};}}).catch(function(){loaded=false;});});TLYR[k]=lyr;return lyr;}var ov={};ov[t('lyrStates')]=terrLayer('estados');ov[t('lyrMun')]=terrLayer('municipios');ov[t('lyrTI')]=terrLayer('tis');ov[t('lyrUC')]=terrLayer('ucs');var bOut=null;if(D.biome){var outer={type:'FeatureCollection',features:D.biome.features.map(function(f){var g=f.geometry,ps=g.type==='MultiPolygon'?g.coordinates:[g.coordinates];ps=ps.filter(function(pl){var r=pl[0],a=0;for(var i=0,j=r.length-1;i<r.length;j=i++)a+=(r[j][0]+r[i][0])*(r[j][1]-r[i][1]);return Math.abs(a/2)>0.5;}).map(function(pl){return [pl[0]];});return {type:'Feature',properties:{},geometry:{type:'MultiPolygon',coordinates:ps}};})};bOut=L.geoJSON(outer,{pane:'terr',interactive:false,style:{color:'#E68F17',weight:1.6,dashArray:'6 5',fill:false,opacity:.9}});ov[t('lyrBiome')]=bOut;}ov[t('lyrStates')].addTo(map);L.control.layers(bl,ov,{collapsed:false}).addTo(map);map.on('click',function(e){showInfo(e.latlng,null);});
+}
 if(layers)map.removeLayer(layers);layers=L.layerGroup();
-P.forEach(function(p){L.circleMarker([p[0],p[1]],{radius:3.5,color:'#1C2C11',weight:1,fillColor:FAMC[fam(p[2])],fillOpacity:.9}).bindPopup('<b>'+esc(p[2])+'</b> · '+esc(p[3])+'<br>'+fdt(p[4])).addTo(layers);});
+P.forEach(function(p){L.circleMarker([p[0],p[1]],{radius:3.5,color:'#1C2C11',weight:1,fillColor:FAMC[fam(p[2])],fillOpacity:.9,bubblingMouseEvents:false}).on('click',function(ev){showInfo(ev.latlng,p);}).addTo(layers);});
 layers.addTo(map);return;}
 // alternativa sem Leaflet: SVG em projeção equiretangular
 var W=Math.max(320,el.clientWidth||900),H=el.clientHeight||520,b=[-74.5,-17,-43.5,5.8];
