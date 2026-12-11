@@ -532,6 +532,21 @@ def parse_mapbiomas_table(df, annual, monthly):
     """Heurística tolerante ao formato (longo ou largo) das tabelas de 'múltiplos territórios'."""
     df = df.copy()
     df.columns = [str(c).strip() for c in df.columns]
+    # formato da Coleção 5.x: CATEGORY_NAME, TERRITORY_NAME, CLASS_ID (mês 1–12), CLASS_NAME, y1985..yAAAA (ha)
+    ycols = [c for c in df.columns if re.fullmatch(r'y\d{4}', c)]
+    if ycols and 'TERRITORY_NAME' in df.columns and 'CLASS_ID' in df.columns:
+        r = df[df['TERRITORY_NAME'].astype(str).map(norm).isin(['AMAZONIA', 'AMAZON'])]
+        if 'CATEGORY_NAME' in df.columns:
+            r = r[r['CATEGORY_NAME'].astype(str).map(norm).str.contains('BIOM')]
+        for _, row in r.iterrows():
+            m = pd.to_numeric(row['CLASS_ID'], errors='coerce')
+            if pd.isna(m) or not 1 <= int(m) <= 12:
+                continue
+            for c in ycols:
+                v = pd.to_numeric(row[c], errors='coerce')
+                if pd.notna(v):
+                    monthly.setdefault(c[1:], [0.0] * 12)[int(m) - 1] += float(v)
+        return
     low = {c: norm(c) for c in df.columns}
     # linhas do bioma Amazônia: alguma coluna de texto com 'Amazônia' e outra indicando o recorte 'bioma'
     text_cols = [c for c in df.columns if not pd.api.types.is_numeric_dtype(df[c])]
