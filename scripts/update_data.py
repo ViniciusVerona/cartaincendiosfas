@@ -445,12 +445,17 @@ def firms(pip):
     for src in FIRMS_SOURCES:
         url = f'https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/{src}/{bbox}/{days}'
         txt = get(url, timeout=180).text
-        if not txt.lower().startswith('latitude'):
-            raise RuntimeError(f'resposta inesperada da FIRMS para {src}: {txt[:120]!r}')
+        if not txt.lstrip('\ufeff').lower().startswith('latitude'):
+            log('aviso: FIRMS resposta inesperada', src, repr(txt[:200]))
+            continue
         df = pd.read_csv(io.StringIO(txt), dtype=str)
+        df.columns = [str(c).strip().lstrip('\ufeff').lower() for c in df.columns]
+        if 'acq_date' not in df.columns or 'latitude' not in df.columns:
+            log('aviso: FIRMS', src, 'colunas inesperadas', list(df.columns)[:20], 'início:', txt[:200].replace('\n', ' | '))
+            continue
         lat = df['latitude'].astype(float); lon = df['longitude'].astype(float)
         mask = [pip(x, y) for x, y in zip(lon, lat)] if pip else [True] * len(df)
-        df = df[mask]
+        df = df[pd.Series(mask, index=df.index).astype(bool)]
         label = {'MODIS_NRT': 'MODIS (Aqua/Terra)', 'VIIRS_SNPP_NRT': 'VIIRS S-NPP', 'VIIRS_NOAA20_NRT': 'VIIRS NOAA-20', 'VIIRS_NOAA21_NRT': 'VIIRS NOAA-21'}[src]
         cnt = df['acq_date'].value_counts().to_dict()
         daily[label] = {k: int(v) for k, v in sorted(cnt.items())}
@@ -458,6 +463,8 @@ def firms(pip):
             t = str(r.acq_time).zfill(4)
             pts.append([round(float(r.latitude), 3), round(float(r.longitude), 3), label, 'FIRMS', f'{r.acq_date}T{t[:2]}:{t[2:]}Z'])
         log('FIRMS', src, len(df))
+    if not daily:
+        raise RuntimeError('nenhuma fonte FIRMS retornou dados válidos (ver log)')
     since = (NOW - dt.timedelta(hours=72)).strftime('%Y-%m-%dT%H:%MZ')
     pts = [p for p in pts if p[4] >= since]
     save('firms.json', {'biome': 'Amazônia', 'clipped_to_biome': bool(pip), 'days': days, 'daily_by_sensor': daily, 'bbox': AMZ_BBOX})
@@ -488,6 +495,11 @@ def mapbiomas():
         else:
             frames = [pd.read_csv(io.BytesIO(raw), sep=None, engine='python', dtype=object, encoding='utf-8-sig')]
         for df in frames:
+            log('MapBiomas tabela', name, 'colunas:', [str(c) for c in df.columns][:40])
+            try:
+                log('MapBiomas amostra:', df.head(3).to_dict(orient='records'))
+            except Exception:
+                pass
             parse_mapbiomas_table(df, annual, monthly)
     os.remove(dest)
     if not annual and not monthly:
@@ -511,18 +523,18 @@ def parse_mapbiomas_table(df, annual, monthly):
     amz_col = None
     for c in text_cols:
         vals = df[c].dropna().astype(str).map(norm)
-        if vals.eq('AMAZONIA').any():
+        if vals.isin(['AMAZONIA', 'AMAZON']).any():
             amz_col = c
             break
     if not amz_col:
         return
-    rows = df[df[amz_col].astype(str).map(norm).eq('AMAZONIA')]
+    rows = df[df[amz_col].astype(str).map(norm).isin(['AMAZONIA', 'AMAZON'])]
     cat_cols = [c for c in text_cols if c != amz_col and rows[c].astype(str).map(norm).str.contains('BIOM').any()]
     if cat_cols:
         rows = rows[rows[cat_cols[0]].astype(str).map(norm).str.contains('BIOM')]
     if rows.empty:
         return
-    year_col = next((c for c in df.columns if low[c] in ('YEAR', 'ANO')), None)
+    year_col = next((c for c in df.columns if low[c] in ('YEAR', 'ANO', 'YEARS')), None)
     month_col = next((c for c in df.columns if low[c] in ('MONTH', 'MES')), None)
     area_col = next((c for c in df.columns if low[c] in ('AREA', 'AREA_HA', 'VALUE', 'VALOR', 'BURNED_AREA', 'AREA QUEIMADA', 'AREA_QUEIMADA')), None)
     wide_y = [c for c in df.columns if re.fullmatch(r'\d{4}', c)]
