@@ -1,0 +1,595 @@
+#!/usr/bin/env python3
+"""Atualiza os dados do painel da Aliança Incêndios Florestais Zero na Amazônia.
+
+Roda no GitHub Actions (precisa de internet). Gera agregados pequenos em data/*.json,
+apenas para o bioma Amazônia. Cada fonte é independente: se uma falhar, o arquivo
+anterior é mantido e o status fica registrado em data/meta.json.
+
+Fontes:
+  INPE Programa Queimadas  https://dataserver-coids.inpe.br/queimadas/queimadas/focos/csv/
+  NASA FIRMS (API area)    https://firms.modaps.eosdis.nasa.gov/api/area/   (env FIRMS_MAP_KEY)
+  MapBiomas Fogo (estatísticas, Coleção 5.1)  https://brasil.mapbiomas.org/en/estatisticas/
+  Limite do bioma Amazônia: TerraBrasilis/INPE (WFS) ou IBGE (WFS), simplificado.
+
+Uso:
+  python scripts/update_data.py            # atualização diária
+  python scripts/update_data.py --backfill # refaz as séries históricas completas
+"""
+import argparse, csv, datetime as dt, io, json, math, os, re, sys, time, traceback, unicodedata, zipfile
+
+import requests
+import pandas as pd
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(ROOT, 'data')
+CACHE = os.path.join(ROOT, '.cache')
+INPE = 'https://dataserver-coids.inpe.br/queimadas/queimadas/focos/csv/'
+REF_SAT = 'AQUA_M-T'
+FIRST_REF_YEAR = 2003
+UA = {'User-Agent': 'alianca-incendios-zero-painel/1.0 (+https://github.com/ViniciusVerona/cartaincendiosfas)'}
+# Extensão aproximada do bioma Amazônia (W,S,E,N), usada no pedido à FIRMS antes do recorte pelo polígono.
+AMZ_BBOX = (-74.1, -16.7, -43.8, 5.4)
+FIRMS_SOURCES = ['MODIS_NRT', 'VIIRS_SNPP_NRT', 'VIIRS_NOAA20_NRT', 'VIIRS_NOAA21_NRT']
+MAPBIOMAS_MONTHLY_ZIP = 'https://brasil.mapbiomas.org/wp-content/uploads/sites/3/2026/12/MAPBIOMAS-BRAZIL-FIRE-MONTHLY_BURNED_AREAS-COLLECTION_5.1-MULTIPLE_TERRITORIES.zip'
+MAPBIOMAS_STATS_PAGE = 'https://brasil.mapbiomas.org/en/estatisticas/'
+BIOME_CANDIDATES = [
+    ('TerraBrasilis/INPE', 'https://terrabrasilis.dpi.inpe.br/geoserver/ows?service=WFS&version=2.0.0&request=GetFeature&typeNames=prodes-amazon-nb:biome_border&outputFormat=application/json&srsName=EPSG:4326'),
+    ('TerraBrasilis/INPE', 'https://terrabrasilis.dpi.inpe.br/geoserver/ows?service=WFS&version=2.0.0&request=GetFeature&typeNames=ams1:biome_border&outputFormat=application/json&srsName=EPSG:4326'),
+    ('IBGE', 'https://geoservicos.ibge.gov.br/geoserver/ows?service=WFS&version=1.0.0&request=GetFeature&typeName=CREN:biomas_5000&outputFormat=application/json&srsName=EPSG:4326'),
+]
+UF = {'ACRE': 'AC', 'AMAZONAS': 'AM', 'AMAPA': 'AP', 'MARANHAO': 'MA', 'MATO GROSSO': 'MT', 'PARA': 'PA',
+      'RONDONIA': 'RO', 'RORAIMA': 'RR', 'TOCANTINS': 'TO'}
+
+NOW = dt.datetime.now(dt.timezone.utc)
+TODAY = NOW.date()
+YEAR = TODAY.year
+
+
+# ---------------------------------------------------------------- utilidades
+def log(*a):
+    print(time.strftime('%H:%M:%S'), *a, flush=True)
+
+
+def norm(s):
+    s = unicodedata.normalize('NFKD', str(s)).encode('ascii', 'ignore').decode()
+    return re.sub(r'\s+', ' ', s).strip().upper()
+
+
+def is_amazon(v):
+    return norm(v).startswith('AMAZONIA')
+
+
+def path(name):
+    return os.path.join(DATA, name)
+
+
+def load(name, default=None):
+    try:
+        with open(path(name), encoding='utf-8') as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def save(name, obj):
+    os.makedirs(os.path.dirname(path(name)), exist_ok=True)
+    tmp = path(name) + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(obj, f, ensure_ascii=False, separators=(',', ':'))
+    os.replace(tmp, path(name))
+
+
+def get(url, stream=False, timeout=180, tries=4, **kw):
+    last = None
+    for i in range(tries):
+        try:
+            r = requests.get(url, headers=UA, timeout=timeout, stream=stream, **kw)
+            if r.status_code == 404:
+                r.raise_for_status()
+            r.raise_for_status()
+            return r
+        except requests.HTTPError as e:
+            if e.response is not None and e.response.status_code == 404:
+                raise
+            last = e
+        except Exception as e:
+            last = e
+        time.sleep(5 * (i + 1))
+    raise last
+
+
+def head_sig(url):
+    try:
+        r = requests.head(url, headers=UA, timeout=60, allow_redirects=True)
+        if r.status_code >= 400:
+            return None
+        return f"{r.headers.get('Last-Modified', '')}|{r.headers.get('Content-Length', '')}"
+    except Exception:
+        return None
+
+
+def listing(sub):
+    """Nomes de arquivos num diretório do servidor do INPE."""
+    html = get(INPE + sub, timeout=60).text
+    return sorted(set(re.findall(r'href="([^"?/]+\.(?:csv|zip))"', html)))
+
+
+def download(url, dest):
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with get(url, stream=True, timeout=600) as r:
+        with open(dest + '.part', 'wb') as f:
+            for chunk in r.iter_content(1 << 20):
+                f.write(chunk)
+    os.replace(dest + '.part', dest)
+    return dest
+
+
+# ---------------------------------------------------------------- leitura dos CSV do INPE
+def resolve_cols(header):
+    low = [h.strip().lower() for h in header]
+    def pick(*cands, contains=None):
+        for c in cands:
+            if c in low:
+                return header[low.index(c)]
+        if contains:
+            for i, h in enumerate(low):
+                if all(x in h for x in contains):
+                    return header[i]
+        return None
+    return {
+        'lat': pick('lat', 'latitude'),
+        'lon': pick('lon', 'longitude', 'long'),
+        'dt': pick('data_hora_gmt', 'datahora', 'data_pas', 'data_hora', 'data', contains=['data']),
+        'sat': pick('satelite', 'satellite', contains=['satel']),
+        'state': pick('estado', 'uf', 'state'),
+        'biome': pick('bioma', 'biome'),
+    }
+
+
+def open_csv_source(file_path):
+    """Retorna (stream de texto, nome) para .csv ou o primeiro .csv dentro de um .zip."""
+    if file_path.endswith('.zip'):
+        z = zipfile.ZipFile(file_path)
+        names = [n for n in z.namelist() if n.lower().endswith('.csv')]
+        if not names:
+            raise RuntimeError(f'nenhum CSV em {file_path}')
+        raw = z.read(names[0])
+    else:
+        with open(file_path, 'rb') as f:
+            raw = f.read()
+    for enc in ('utf-8-sig', 'latin-1'):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode('latin-1', errors='replace')
+
+
+def iter_amazon(file_path, need=('dt', 'sat', 'state', 'lat', 'lon'), chunksize=400_000):
+    """Lê um CSV de focos do INPE em blocos e devolve DataFrames só com focos do bioma Amazônia."""
+    text = open_csv_source(file_path)
+    first = text.split('\n', 1)[0]
+    sep = ';' if first.count(';') > first.count(',') else ','
+    header = next(csv.reader([first], delimiter=sep))
+    cols = resolve_cols(header)
+    if not cols['biome']:
+        raise RuntimeError(f'coluna de bioma não encontrada em {os.path.basename(file_path)}: {header}')
+    use = [cols['biome']] + [cols[k] for k in need if cols.get(k)]
+    rename = {v: k for k, v in cols.items() if v}
+    reader = pd.read_csv(io.StringIO(text), sep=sep, usecols=sorted(set(use)), dtype=str, chunksize=chunksize)
+    cache = {}
+    for chunk in reader:
+        chunk = chunk.rename(columns=rename)
+        b = chunk['biome'].fillna('')
+        mask = b.map(lambda v: cache.setdefault(v, is_amazon(v)))
+        sub = chunk[mask]
+        if len(sub):
+            if 'dt' in sub:
+                sub = sub.assign(dt=pd.to_datetime(sub['dt'], errors='coerce', utc=True))
+            yield sub
+    del text
+
+
+def uf_of(name):
+    n = norm(name)
+    if len(n) == 2 and n in UF.values():
+        return n
+    return UF.get(n, n.title() if n else '')
+
+
+# ---------------------------------------------------------------- INPE: satélite de referência
+def inpe_reference(backfill):
+    """Série anual e mensal do satélite de referência (AQUA) no bioma Amazônia + estados no ano corrente."""
+    hist = load('inpe_ref_history.json') if not backfill else None
+    hist = hist or {'monthly': {}}
+    closed = range(FIRST_REF_YEAR, YEAR)
+    ref_files = set(listing('anual/Brasil_sat_ref/'))
+    tmp = os.path.join(CACHE, 'inpe')
+    for y in closed:
+        if str(y) in hist['monthly'] and not backfill:
+            continue
+        name = f'focos_br_ref_{y}.zip'
+        months = [0] * 12
+        if name in ref_files:
+            f = download(INPE + 'anual/Brasil_sat_ref/' + name, os.path.join(tmp, name))
+            for df in iter_amazon(f, need=('dt',)):
+                for m, n in df['dt'].dt.month.dropna().astype(int).value_counts().items():
+                    months[m - 1] += int(n)
+            os.remove(f)
+        else:  # ano recém-fechado ainda sem arquivo anual: usa os mensais (filtrando o AQUA)
+            for m in range(1, 13):
+                for df in monthly_frames(y, m):
+                    months[m - 1] += int((df['sat'] == REF_SAT).sum())
+            hist.setdefault('from_monthly', []).append(y)
+        hist['monthly'][str(y)] = months
+        log('ref', y, sum(months))
+        save('inpe_ref_history.json', hist)
+    # ano corrente pelos arquivos mensais
+    cur_months = [0] * 12
+    states_cur, states_prev = {}, {}
+    sat_cur = {}
+    for m in range(1, TODAY.month + 1):
+        for df in monthly_frames(YEAR, m):
+            ref = df[df['sat'] == REF_SAT]
+            cur_months[m - 1] += len(ref)
+            for uf, n in ref['state'].map(uf_of).value_counts().items():
+                states_cur[uf] = states_cur.get(uf, 0) + int(n)
+            for s, n in df['sat'].value_counts().items():
+                sat_cur[s] = sat_cur.get(s, 0) + int(n)
+    # mesmo período do ano anterior (para comparação por estado)
+    try:
+        prev_name = f'focos_br_ref_{YEAR - 1}.zip'
+        if prev_name in ref_files:
+            f = download(INPE + 'anual/Brasil_sat_ref/' + prev_name, os.path.join(tmp, prev_name))
+            frames = iter_amazon(f, need=('dt', 'state'))
+        else:
+            frames = (d[d['sat'] == REF_SAT] for m in range(1, TODAY.month + 1) for d in monthly_frames(YEAR - 1, m))
+        limit = pd.Timestamp(dt.datetime(YEAR - 1, TODAY.month, min(TODAY.day, 28), 23, 59, tzinfo=dt.timezone.utc))
+        for df in frames:
+            d = df[df['dt'] <= limit]
+            for uf, n in d['state'].map(uf_of).value_counts().items():
+                states_prev[uf] = states_prev.get(uf, 0) + int(n)
+    except Exception as e:
+        log('aviso: estados ano anterior', e)
+    monthly = dict(hist['monthly'])
+    monthly[str(YEAR)] = cur_months
+    years = sorted(int(y) for y in monthly)
+    save('inpe_ref.json', {
+        'satellite': REF_SAT, 'biome': 'Amazônia', 'current_year': YEAR, 'through': TODAY.isoformat(),
+        'annual': {str(y): sum(monthly[str(y)]) for y in years},
+        'monthly': monthly,
+        'states_ytd': {'year': YEAR, 'through': TODAY.isoformat(), 'current': states_cur, 'previous_year_same_period': states_prev},
+    })
+    return sat_cur
+
+
+_monthly_cache = {}
+
+
+def monthly_frames(year, month):
+    """Focos de todos os satélites, bioma Amazônia, de um mês (arquivo mensal do INPE). Usa cache por assinatura."""
+    name = f'focos_mensal_br_{year}{month:02d}'
+    files = _monthly_cache.setdefault('list', None) or listing('mensal/Brasil/')
+    _monthly_cache['list'] = files
+    fname = next((f for f in files if f.startswith(name)), None)
+    if not fname:
+        return []
+    key = fname
+    if key in _monthly_cache:
+        return _monthly_cache[key]
+    dest = os.path.join(CACHE, 'inpe', fname)
+    download(INPE + 'mensal/Brasil/' + fname, dest)
+    frames = list(iter_amazon(dest, need=('dt', 'sat', 'state')))
+    os.remove(dest)
+    _monthly_cache[key] = frames
+    return frames
+
+
+# ---------------------------------------------------------------- INPE: todos os satélites (série anual por satélite)
+def inpe_all_sats(backfill, sat_cur):
+    hist = load('inpe_sats_history.json') if not backfill else None
+    hist = hist or {'by_year': {}}
+    files = set(listing('anual/Brasil_todos_sats/'))
+    tmp = os.path.join(CACHE, 'inpe')
+    for y in range(1998, YEAR):
+        name = f'focos_br_todos-sats_{y}.zip'
+        if str(y) in hist['by_year'] and not backfill:
+            continue
+        counts = {}
+        if name in files:
+            f = download(INPE + 'anual/Brasil_todos_sats/' + name, os.path.join(tmp, name))
+            for df in iter_amazon(f, need=('sat',)):
+                for s, n in df['sat'].value_counts().items():
+                    counts[s] = counts.get(s, 0) + int(n)
+            os.remove(f)
+        else:
+            for m in range(1, 13):
+                for df in monthly_frames(y, m):
+                    for s, n in df['sat'].value_counts().items():
+                        counts[s] = counts.get(s, 0) + int(n)
+        hist['by_year'][str(y)] = counts
+        log('todos-sats', y, sum(counts.values()))
+        save('inpe_sats_history.json', hist)
+    by_year = dict(hist['by_year'])
+    by_year[str(YEAR)] = sat_cur
+    sats = sorted({s for v in by_year.values() for s in v})
+    save('inpe_sats.json', {
+        'biome': 'Amazônia', 'current_year': YEAR, 'through': TODAY.isoformat(),
+        'satellites': {s: {y: by_year[y].get(s, 0) for y in sorted(by_year) if by_year[y].get(s)} for s in sats},
+    })
+
+
+# ---------------------------------------------------------------- INPE: focos das últimas 72 h (mapa)
+def inpe_recent():
+    files = set(listing('diario/Brasil/'))
+    pts = []
+    since = NOW - dt.timedelta(hours=72)
+    for d in range(0, 4):
+        day = TODAY - dt.timedelta(days=d)
+        name = f'focos_diario_br_{day:%Y%m%d}.csv'
+        if name not in files:
+            continue
+        dest = download(INPE + 'diario/Brasil/' + name, os.path.join(CACHE, 'inpe', name))
+        for df in iter_amazon(dest, need=('dt', 'sat', 'lat', 'lon')):
+            df = df[df['dt'] >= pd.Timestamp(since)]
+            for r in df.itertuples(index=False):
+                try:
+                    pts.append([round(float(r.lat), 3), round(float(r.lon), 3), r.sat, 'INPE', r.dt.strftime('%Y-%m-%dT%H:%MZ')])
+                except Exception:
+                    pass
+        os.remove(dest)
+    return pts
+
+
+# ---------------------------------------------------------------- limite do bioma
+def biome_polygon():
+    gj = load('amazonia_bioma.geojson')
+    if gj and gj.get('features'):
+        return gj
+    for label, url in BIOME_CANDIDATES:
+        try:
+            data = get(url, timeout=300, tries=2).json()
+            feats = data.get('features') or []
+            if len(feats) > 1:
+                feats = [f for f in feats if 'AMAZ' in norm(json.dumps(f.get('properties', {}), ensure_ascii=False))]
+            polys = []
+            for f in feats:
+                g = f['geometry']
+                if g['type'] == 'Polygon':
+                    polys.append(g['coordinates'])
+                elif g['type'] == 'MultiPolygon':
+                    polys.extend(g['coordinates'])
+            if not polys:
+                continue
+            simp = []
+            for poly in polys:
+                rings = [douglas_peucker(r, 0.02) for r in poly]
+                rings = [r for r in rings if len(r) >= 4]
+                if rings and ring_area(rings[0]) > 0.05:
+                    simp.append([[[round(x, 3), round(y, 3)] for x, y in r] for r in rings])
+            gj = {'type': 'FeatureCollection', 'features': [{'type': 'Feature', 'properties': {'name': 'Bioma Amazônia', 'source': label, 'url': url.split('?')[0], 'simplified_deg': 0.02},
+                                                           'geometry': {'type': 'MultiPolygon', 'coordinates': simp}}]}
+            save('amazonia_bioma.geojson', gj)
+            log('bioma', label, sum(len(r) for p in simp for r in p), 'vértices')
+            return gj
+        except Exception as e:
+            log('aviso: limite do bioma', label, e)
+    return None
+
+
+def douglas_peucker(pts, tol):
+    pts = [tuple(p[:2]) for p in pts]
+    if len(pts) < 3:
+        return pts
+    keep = [False] * len(pts)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(pts) - 1)]
+    while stack:
+        a, b = stack.pop()
+        ax, ay = pts[a]; bx, by = pts[b]
+        dx, dy = bx - ax, by - ay
+        norm2 = dx * dx + dy * dy
+        best, idx = -1, None
+        for i in range(a + 1, b):
+            px, py = pts[i]
+            if norm2 == 0:
+                d = math.hypot(px - ax, py - ay)
+            else:
+                d = abs(dy * px - dx * py + bx * ay - by * ax) / math.sqrt(norm2)
+            if d > best:
+                best, idx = d, i
+        if idx is not None and best > tol:
+            keep[idx] = True
+            stack += [(a, idx), (idx, b)]
+    return [p for p, k in zip(pts, keep) if k]
+
+
+def ring_area(r):
+    return abs(sum(r[i][0] * r[i + 1][1] - r[i + 1][0] * r[i][1] for i in range(len(r) - 1))) / 2
+
+
+def make_pip(gj):
+    polys = []
+    for f in gj['features']:
+        g = f['geometry']
+        for poly in (g['coordinates'] if g['type'] == 'MultiPolygon' else [g['coordinates']]):
+            xs = [p[0] for p in poly[0]]; ys = [p[1] for p in poly[0]]
+            polys.append(((min(xs), min(ys), max(xs), max(ys)), poly))
+
+    def inside_ring(x, y, ring):
+        c = False
+        j = len(ring) - 1
+        for i in range(len(ring)):
+            xi, yi = ring[i][0], ring[i][1]; xj, yj = ring[j][0], ring[j][1]
+            if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-12) + xi:
+                c = not c
+            j = i
+        return c
+
+    def pip(x, y):
+        for (x0, y0, x1, y1), poly in polys:
+            if x0 <= x <= x1 and y0 <= y <= y1 and inside_ring(x, y, poly[0]) and not any(inside_ring(x, y, h) for h in poly[1:]):
+                return True
+        return False
+    return pip
+
+
+# ---------------------------------------------------------------- NASA FIRMS
+def firms(pip):
+    key = os.environ.get('FIRMS_MAP_KEY', '').strip()
+    if not key:
+        raise RuntimeError('FIRMS_MAP_KEY não definido (segredo do GitHub Actions)')
+    bbox = ','.join(str(v) for v in AMZ_BBOX)
+    days = 3
+    pts, daily = [], {}
+    for src in FIRMS_SOURCES:
+        url = f'https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/{src}/{bbox}/{days}'
+        txt = get(url, timeout=180).text
+        if not txt.lower().startswith('latitude'):
+            raise RuntimeError(f'resposta inesperada da FIRMS para {src}: {txt[:120]!r}')
+        df = pd.read_csv(io.StringIO(txt), dtype=str)
+        lat = df['latitude'].astype(float); lon = df['longitude'].astype(float)
+        mask = [pip(x, y) for x, y in zip(lon, lat)] if pip else [True] * len(df)
+        df = df[mask]
+        label = {'MODIS_NRT': 'MODIS (Aqua/Terra)', 'VIIRS_SNPP_NRT': 'VIIRS S-NPP', 'VIIRS_NOAA20_NRT': 'VIIRS NOAA-20', 'VIIRS_NOAA21_NRT': 'VIIRS NOAA-21'}[src]
+        cnt = df['acq_date'].value_counts().to_dict()
+        daily[label] = {k: int(v) for k, v in sorted(cnt.items())}
+        for r in df.itertuples(index=False):
+            t = str(r.acq_time).zfill(4)
+            pts.append([round(float(r.latitude), 3), round(float(r.longitude), 3), label, 'FIRMS', f'{r.acq_date}T{t[:2]}:{t[2:]}Z'])
+        log('FIRMS', src, len(df))
+    since = (NOW - dt.timedelta(hours=72)).strftime('%Y-%m-%dT%H:%MZ')
+    pts = [p for p in pts if p[4] >= since]
+    save('firms.json', {'biome': 'Amazônia', 'clipped_to_biome': bool(pip), 'days': days, 'daily_by_sensor': daily, 'bbox': AMZ_BBOX})
+    return pts
+
+
+# ---------------------------------------------------------------- MapBiomas Fogo
+def mapbiomas():
+    url = MAPBIOMAS_MONTHLY_ZIP
+    try:  # procura a versão mais recente do arquivo na página de estatísticas
+        html = get(MAPBIOMAS_STATS_PAGE, timeout=60).text
+        found = re.findall(r'https://[^"\']+FIRE-MONTHLY_BURNED_AREAS[^"\']+\.zip', html)
+        if found:
+            url = found[0]
+    except Exception as e:
+        log('aviso: página MapBiomas', e)
+    dest = download(url, os.path.join(CACHE, 'mapbiomas.zip'))
+    z = zipfile.ZipFile(dest)
+    annual, monthly = {}, {}
+    for name in z.namelist():
+        low = name.lower()
+        if not (low.endswith('.csv') or low.endswith('.xlsx')):
+            continue
+        raw = z.read(name)
+        if low.endswith('.xlsx'):
+            sheets = pd.read_excel(io.BytesIO(raw), sheet_name=None, dtype=object)
+            frames = list(sheets.values())
+        else:
+            frames = [pd.read_csv(io.BytesIO(raw), sep=None, engine='python', dtype=object, encoding='utf-8-sig')]
+        for df in frames:
+            parse_mapbiomas_table(df, annual, monthly)
+    os.remove(dest)
+    if not annual and not monthly:
+        raise RuntimeError('não foi possível identificar o bioma Amazônia nas tabelas do MapBiomas')
+    if not annual:
+        for y, ms in monthly.items():
+            annual[y] = sum(v for v in ms if v)
+    m = re.search(r'COLLECTION_([\d.]+)', url)
+    save('mapbiomas.json', {'biome': 'Amazônia', 'unit': 'ha', 'collection': m.group(1) if m else None, 'source_url': url,
+                            'annual': {k: round(v) for k, v in sorted(annual.items())},
+                            'monthly': {k: [round(x) if x else 0 for x in v] for k, v in sorted(monthly.items())}})
+
+
+def parse_mapbiomas_table(df, annual, monthly):
+    """Heurística tolerante ao formato (longo ou largo) das tabelas de 'múltiplos territórios'."""
+    df = df.copy()
+    df.columns = [str(c).strip() for c in df.columns]
+    low = {c: norm(c) for c in df.columns}
+    # linhas do bioma Amazônia: alguma coluna de texto com 'Amazônia' e outra indicando o recorte 'bioma'
+    text_cols = [c for c in df.columns if not pd.api.types.is_numeric_dtype(df[c])]
+    amz_col = None
+    for c in text_cols:
+        vals = df[c].dropna().astype(str).map(norm)
+        if vals.eq('AMAZONIA').any():
+            amz_col = c
+            break
+    if not amz_col:
+        return
+    rows = df[df[amz_col].astype(str).map(norm).eq('AMAZONIA')]
+    cat_cols = [c for c in text_cols if c != amz_col and rows[c].astype(str).map(norm).str.contains('BIOM').any()]
+    if cat_cols:
+        rows = rows[rows[cat_cols[0]].astype(str).map(norm).str.contains('BIOM')]
+    if rows.empty:
+        return
+    year_col = next((c for c in df.columns if low[c] in ('YEAR', 'ANO')), None)
+    month_col = next((c for c in df.columns if low[c] in ('MONTH', 'MES')), None)
+    area_col = next((c for c in df.columns if low[c] in ('AREA', 'AREA_HA', 'VALUE', 'VALOR', 'BURNED_AREA', 'AREA QUEIMADA', 'AREA_QUEIMADA')), None)
+    wide_y = [c for c in df.columns if re.fullmatch(r'\d{4}', c)]
+    wide_ym = [c for c in df.columns if re.fullmatch(r'\d{4}[-_/]?\d{1,2}', c)]
+    num = lambda v: pd.to_numeric(v, errors='coerce')
+    if year_col and area_col:
+        r = rows.assign(_y=num(rows[year_col]), _a=num(rows[area_col])).dropna(subset=['_y', '_a'])
+        if month_col:
+            r = r.assign(_m=num(r[month_col]))
+            for (y, m), a in r.groupby(['_y', '_m'])['_a'].sum().items():
+                if 1 <= m <= 12:
+                    monthly.setdefault(str(int(y)), [0.0] * 12)[int(m) - 1] += float(a)
+        else:
+            for y, a in r.groupby('_y')['_a'].sum().items():
+                annual[str(int(y))] = annual.get(str(int(y)), 0.0) + float(a)
+    elif wide_ym:
+        for c in wide_ym:
+            y, m = re.match(r'(\d{4})[-_/]?(\d{1,2})', c).groups()
+            monthly.setdefault(y, [0.0] * 12)[int(m) - 1] += float(num(rows[c]).sum())
+    elif wide_y:
+        for c in wide_y:
+            annual[c] = annual.get(c, 0.0) + float(num(rows[c]).sum())
+
+
+# ---------------------------------------------------------------- execução
+def run(name, meta, fn, *a):
+    t0 = time.time()
+    try:
+        out = fn(*a)
+        meta['sources'][name] = {'status': 'ok', 'updated': NOW.isoformat(timespec='minutes'), 'seconds': round(time.time() - t0)}
+        return out
+    except Exception as e:
+        traceback.print_exc()
+        prev = meta['sources'].get(name, {})
+        meta['sources'][name] = {'status': 'erro', 'error': str(e)[:300], 'last_ok': prev.get('updated') if prev.get('status') == 'ok' else prev.get('last_ok')}
+        return None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--backfill', action='store_true')
+    args = ap.parse_args()
+    os.makedirs(CACHE, exist_ok=True)
+    meta = load('meta.json', {}) or {}
+    meta.pop('sample', None)
+    meta.setdefault('sources', {})
+    backfill = args.backfill or not os.path.exists(path('inpe_ref_history.json'))
+    sat_cur = run('inpe_referencia', meta, inpe_reference, backfill)
+    if sat_cur is not None:
+        run('inpe_todos_satelites', meta, inpe_all_sats, args.backfill or not os.path.exists(path('inpe_sats_history.json')), sat_cur)
+    gj = run('limite_bioma', meta, biome_polygon)
+    pip = make_pip(gj) if gj else None
+    inpe_pts = run('inpe_72h', meta, inpe_recent)
+    firms_pts = run('nasa_firms', meta, firms, pip)
+    if inpe_pts is not None or firms_pts is not None:
+        old = load('recent_points.json', {}) or {}
+        keep_old = lambda src: [p for p in old.get('points', []) if p[3] == src]
+        pts = (inpe_pts if inpe_pts is not None else keep_old('INPE')) + (firms_pts if firms_pts is not None else keep_old('FIRMS'))
+        save('recent_points.json', {'window_hours': 72, 'generated': NOW.isoformat(timespec='minutes'),
+                                    'fields': ['lat', 'lon', 'sensor', 'fonte', 'utc'], 'points': pts[:40000]})
+    run('mapbiomas', meta, mapbiomas)
+    meta['generated'] = NOW.isoformat(timespec='minutes')
+    meta['sample'] = False
+    save('meta.json', meta)
+    errors = [k for k, v in meta['sources'].items() if v.get('status') != 'ok']
+    log('fontes com erro:', errors or 'nenhuma')
+
+
+if __name__ == '__main__':
+    main()

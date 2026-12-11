@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel de dados · Aliança Incêndios Florestais Zero na Amazônia</title>
+<meta name="description" content="Focos de calor por sensor, série histórica, área queimada e fumaça no bioma Amazônia, com dados do INPE, NASA FIRMS, MapBiomas e CAMS.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--bg:#10201A;--panel:#16291F;--line:#2A4034;--text:#EEF0EA;--muted:#A9B5AC;--soft:#C9D1CB;--accent:#F28A4E;--accent-dark:#A3461A;--light:#F2F2EE;
+--s1:#e76624;--s2:#338ced;--s3:#00a888;--grid:#2A4034}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 Inter,system-ui,sans-serif;min-width:320px}
+a{color:var(--accent)}a:hover{color:#FFB07F}
+h1,h2,h3{font-family:'Space Grotesk',Inter,sans-serif;margin:0;letter-spacing:-.01em}
+.wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+header{border-bottom:1px solid #22382C}
+header .wrap{display:flex;flex-wrap:wrap;gap:14px 24px;align-items:center;justify-content:space-between;padding-top:16px;padding-bottom:16px}
+.brand{display:flex;gap:12px;align-items:center;color:var(--text);text-decoration:none;font-family:'Space Grotesk',sans-serif;font-weight:700;line-height:1.15}
+.brand small{display:block;color:var(--muted);font-weight:500;font-size:15px}
+.langs{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:999px}
+.langs button{min-width:44px;min-height:40px;border:0;border-radius:999px;background:transparent;color:var(--text);font:600 14px Inter,sans-serif;cursor:pointer}
+.langs button[aria-pressed=true]{background:var(--accent);color:#10201A;font-weight:700}
+.back{color:var(--text);text-decoration:none;font-size:15px;padding:10px 0}
+.hero{padding:56px 0 24px}
+.eye{font-family:'Space Grotesk',sans-serif;font-size:14px;font-weight:700;letter-spacing:.12em;color:var(--accent);margin:0 0 12px}
+.hero h1{font-size:clamp(34px,5vw,56px);line-height:1.05;max-width:900px}
+.hero p{color:var(--soft);font-size:18px;max-width:820px;margin:16px 0 0}
+.banner{margin:20px 0 0;padding:14px 18px;border-radius:10px;background:#3a2412;border:1px solid var(--accent);color:var(--text);font-size:15px}
+.banner[hidden]{display:none}
+section{padding:40px 0;border-top:1px solid #22382C}
+section h2{font-size:clamp(26px,3vw,36px);line-height:1.15;margin-bottom:8px}
+.lead{color:var(--soft);max-width:820px;margin:0 0 22px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 20px 18px;display:flex;flex-direction:column;gap:6px}
+.kpi .v{font-family:'Space Grotesk',sans-serif;font-size:40px;font-weight:700;line-height:1;color:var(--accent)}
+.kpi .v small{font-size:18px;color:var(--text);margin-left:6px}
+.kpi .l{font-size:15px;color:var(--text)}
+.kpi .s{font-size:13px;color:var(--muted)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px}
+.controls{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;margin:0 0 14px}
+.controls label{font-size:14px;color:var(--soft);display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:40px;max-width:100%}
+select{max-width:100%;background:#0c1813;color:var(--text);border:1px solid #3E5A4A;border-radius:8px;min-height:40px;padding:0 10px;font:500 15px Inter,sans-serif}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--soft);margin:4px 0 10px}
+.legend span{display:inline-flex;align-items:center;gap:8px}
+.sw{width:14px;height:14px;border-radius:3px;display:inline-block}
+.sw.line{height:3px;border-radius:2px;width:18px}
+.sw.dash{height:0;border-top:3px dashed;width:18px;border-radius:0}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0}
+.warn{font-size:14px;color:var(--soft);background:#0c1813;border-left:3px solid var(--accent);padding:10px 14px;border-radius:0 8px 8px 0;margin:0 0 14px}
+.chart{width:100%;overflow:visible}
+.chart svg{display:block;width:100%;height:auto;overflow:visible}
+.chart text{fill:var(--muted);font:12px Inter,sans-serif}
+.chart .mark:focus{outline:2px solid var(--text);outline-offset:1px}
+details{margin-top:10px}
+summary{cursor:pointer;color:var(--soft);font-size:14px;min-height:36px;display:flex;align-items:center}
+table{border-collapse:collapse;font-size:14px;margin-top:6px;width:100%}
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.tablewrap{max-height:320px;overflow:auto}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:20px}
+#map{height:520px;border-radius:10px;background:#0c1813;border:1px solid var(--line)}
+.status{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;margin-left:6px}
+.status.ok{background:#0f3a2a;color:#7fe0bd}.status.erro{background:#4a1c12;color:#ffb39a}.status.exemplo{background:#3a2412;color:#FFB07F}
+.empty{color:var(--muted);font-size:15px;padding:24px 0}
+#tip{position:fixed;pointer-events:none;z-index:9999;background:#0c1813;border:1px solid #3E5A4A;border-radius:8px;padding:8px 10px;font-size:13px;color:var(--text);max-width:260px;display:none;box-shadow:0 4px 18px rgba(0,0,0,.4)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+footer{padding:36px 0 48px;color:var(--muted);font-size:14px;border-top:1px solid #22382C}
+.leaflet-container{background:#0c1813;font:13px Inter,sans-serif}
+@media (max-width:520px){.grid2{grid-template-columns:1fr}#map{height:420px}.kpi .v{font-size:34px}.wrap{padding:0 16px}}
+</style>
+</head>
+<body>
+<div id="tip" role="status" aria-live="polite"></div>
+<header>
+<div class="wrap">
+<a class="brand" id="home" href="../">
+<svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#F28A4E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2c1 4 5 6 5 11a5 5 0 0 1-10 0c0-3 2-4 2-7 2 1 3 3 3 5"></path><path d="M3 21h18"></path></svg>
+<span><span data-t="brand1"></span><small data-t="brand2"></small></span>
+</a>
+<a class="back" id="backlink" href="../" data-t="back"></a>
+<div class="langs" role="group" aria-label="Idioma / Language">
+<button type="button" data-lang="pt">PT</button><button type="button" data-lang="en">EN</button><button type="button" data-lang="es">ES</button>
+</div>
+</div>
+</header>
+<main>
+<div class="wrap hero">
+<p class="eye" data-t="eye"></p>
+<h1 data-t="title"></h1>
+<p data-t="intro"></p>
+<p class="banner" id="sampleBanner" hidden data-t="sample"></p>
+</div>
+
+<section id="resumo"><div class="wrap">
+<h2 class="sr" data-t="kpiTitle"></h2>
+<div class="kpis" id="kpis"></div>
+</div></section>
+
+<section id="serie"><div class="wrap">
+<p class="eye" data-t="serieEye"></p>
+<h2 data-t="serieTitle"></h2>
+<p class="lead" data-t="serieLead"></p>
+<p class="warn" data-t="sensorWarn"></p>
+<div class="card">
+<div class="controls"><label><span data-t="sensorLabel"></span> <select id="satSel"></select></label></div>
+<div class="chart" id="chSerie"></div>
+<p class="note" id="serieNote"></p>
+<details><summary data-t="table"></summary><div class="tablewrap" id="tbSerie"></div></details>
+</div>
+</div></section>
+
+<section id="mensal"><div class="wrap">
+<p class="eye" data-t="mensalEye"></p>
+<h2 data-t="mensalTitle"></h2>
+<p class="lead" data-t="mensalLead"></p>
+<div class="grid2">
+<div class="card">
+<h3 style="font-size:20px;margin-bottom:6px" data-t="monthChart"></h3>
+<div class="legend" id="lgMensal"></div>
+<div class="chart" id="chMensal"></div>
+<details><summary data-t="table"></summary><div class="tablewrap" id="tbMensal"></div></details>
+</div>
+<div class="card">
+<h3 style="font-size:20px;margin-bottom:6px" data-t="statesChart"></h3>
+<div class="legend" id="lgEstados"></div>
+<div class="chart" id="chEstados"></div>
+<details><summary data-t="table"></summary><div class="tablewrap" id="tbEstados"></div></details>
+</div>
+</div>
+</div></section>
+
+<section id="mapa"><div class="wrap">
+<p class="eye" data-t="mapEye"></p>
+<h2 data-t="mapTitle"></h2>
+<p class="lead" data-t="mapLead"></p>
+<div class="card">
+<fieldset class="controls" style="border:0;padding:0;margin:0 0 6px">
+<legend class="sr" data-t="mapFilters"></legend>
+<label><input type="checkbox" id="srcINPE" checked> INPE</label>
+<label><input type="checkbox" id="srcFIRMS" checked> NASA FIRMS</label>
+<span style="width:1px;height:24px;background:var(--line)"></span>
+<label><input type="checkbox" class="fam" value="MODIS" checked><span class="sw" style="background:var(--s1);border-radius:50%"></span> MODIS</label>
+<label><input type="checkbox" class="fam" value="VIIRS" checked><span class="sw" style="background:var(--s2);border-radius:50%"></span> VIIRS</label>
+<label><input type="checkbox" class="fam" value="OUTROS" checked><span class="sw" style="background:var(--s3);border-radius:50%"></span> <span data-t="famOther"></span></label>
+</fieldset>
+<p class="note" id="mapCount" style="margin:0 0 10px"></p>
+<div id="map" role="region" aria-label="Mapa"></div>
+<p class="note" data-t="mapNote"></p>
+<h3 style="font-size:20px;margin:22px 0 6px" data-t="firmsChart"></h3>
+<div class="legend" id="lgFirms"></div>
+<div class="chart" id="chFirms"></div>
+<details><summary data-t="table"></summary><div class="tablewrap" id="tbFirms"></div></details>
+</div>
+</div></section>
+
+<section id="mapbiomas"><div class="wrap">
+<p class="eye" data-t="mbEye"></p>
+<h2 data-t="mbTitle"></h2>
+<p class="lead" data-t="mbLead"></p>
+<div class="card">
+<div class="chart" id="chMB"></div>
+<p class="note" id="mbNote"></p>
+<details><summary data-t="table"></summary><div class="tablewrap" id="tbMB"></div></details>
+</div>
+</div></section>
+
+<section id="fumaca"><div class="wrap">
+<p class="eye" data-t="smokeEye"></p>
+<h2 data-t="smokeTitle"></h2>
+<p class="lead" data-t="smokeLead"></p>
+<div class="card">
+<div class="controls"><label><span data-t="city"></span> <select id="citySel"></select></label></div>
+<div class="legend" id="lgSmoke"></div>
+<div class="chart" id="chSmoke"><p class="empty" data-t="loading"></p></div>
+<p class="note" data-t="smokeNote"></p>
+<h3 style="font-size:20px;margin:22px 0 6px" data-t="smokeTable"></h3>
+<div id="tbSmoke"></div>
+</div>
+</div></section>
+
+<section id="fontes"><div class="wrap">
+<p class="eye" data-t="srcEye"></p>
+<h2 data-t="srcTitle"></h2>
+<ul id="srcList" style="padding-left:20px;color:var(--soft);max-width:900px"></ul>
+<p class="note" id="genNote"></p>
+</div></section>
+</main>
+<footer><div class="wrap"><span data-t="footer"></span></div></footer>
+
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" defer></script>
+<script>
+(function(){
+'use strict';
+var DATA='../data/';
+var LANGS=['pt','en','es'];
+var T={
+pt:{pageTitle:'Painel de dados',brand1:'Aliança Incêndios Florestais Zero',brand2:'na Amazônia',back:'← Voltar para a carta',eye:'PAINEL DE DADOS · BIOMA AMAZÔNIA',title:'O fogo na Amazônia em números',
+intro:'Focos de calor por sensor, série histórica, área queimada e fumaça, só para o bioma Amazônia. Os dados são atualizados automaticamente duas vezes por dia a partir de fontes públicas.',
+sample:'Atenção: os números desta página ainda são DADOS DE EXEMPLO, fictícios, para teste do layout. Eles serão substituídos pelos dados reais na primeira atualização automática.',
+kpiTitle:'Resumo',k1:'focos no ano até {d} (satélite de referência)',k1s:'{p} no mesmo período de {y}',k2:'focos nas últimas 72 h (INPE + NASA FIRMS, todos os sensores)',k2s:'pontos de detecção; sensores diferentes podem registrar o mesmo fogo',
+k3:'hectares queimados em {y} (MapBiomas Fogo)',k3s:'área queimada mapeada por imagens Landsat',k4:'µg/m³ de PM2,5 agora, maior valor entre as cidades',k4s:'{c} · diretriz da OMS: 15 (média de 24 h)',
+serieEye:'SÉRIE HISTÓRICA',serieTitle:'Focos de calor por ano e por sensor',serieLead:'O satélite de referência do INPE (MODIS a bordo do Aqua) permite comparar anos desde 2003. Os demais sensores mostram a série de cada satélite separadamente.',
+sensorWarn:'Os sensores não podem ser somados nem comparados entre si: o VIIRS enxerga pixels de 375 m e detecta muito mais focos que o MODIS (1 km). Compare anos dentro do mesmo sensor.',
+sensorLabel:'Sensor/satélite',ref:'(referência)',partial:'ano em curso, até {d}',
+mensalEye:'ANO EM CURSO',mensalTitle:'Como {y} se compara',mensalLead:'Focos por mês do satélite de referência no bioma Amazônia: ano atual, ano anterior e a média de {a}–{b}.',monthChart:'Focos por mês',statesChart:'Focos por estado no ano, até {d}',
+cur:'{y}',prev:'{y}',mean:'Média {a}–{b}',prevSame:'{y}, mesmo período',
+mapEye:'ÚLTIMAS 72 HORAS',mapTitle:'Onde o fogo está agora',mapLead:'Cada ponto é uma detecção de foco de calor no bioma Amazônia, por fonte e por família de sensor. Use as caixas para ligar e desligar as camadas.',
+mapFilters:'Filtros do mapa',famOther:'Geoestacionários e outros',mapNote:'Fontes: INPE Programa Queimadas (todos os satélites) e NASA FIRMS (MODIS e VIIRS). Um mesmo fogo pode aparecer em mais de um sensor e nas duas fontes.',
+mapCount:'{n} pontos exibidos de {t}',firmsChart:'NASA FIRMS: detecções por dia e por sensor',
+mbEye:'ÁREA QUEIMADA',mbTitle:'Área queimada por ano desde 1985',mbLead:'O MapBiomas Fogo mapeia as cicatrizes de fogo com imagens Landsat de 30 m. É a melhor medida de quanto efetivamente queimou, diferente da contagem de focos.',
+mbNote:'MapBiomas Fogo, Coleção {c}. Bioma Amazônia.',
+smokeEye:'FUMAÇA',smokeTitle:'Partículas finas (PM2,5) nas cidades da Amazônia',smokeLead:'Concentração horária de PM2,5 nos últimos 5 dias e previsão para os próximos 3, estimada pelo modelo do Copernicus (CAMS).',
+city:'Cidade',smokeNote:'Fonte: CAMS (Copernicus Atmosphere Monitoring Service) via Open-Meteo. Valores de modelo, não de estação de medição. A linha tracejada é a diretriz diária da OMS (15 µg/m³, média de 24 h).',
+smokeTable:'Resumo por cidade',colCity:'Cidade',colNow:'Agora',colMean:'Média últimas 24 h',colMax:'Máximo previsto (3 dias)',who:'Diretriz OMS (24 h): 15',obs:'Últimos dias',fcst:'Previsão',
+loading:'Carregando…',nodata:'Dados indisponíveis no momento.',table:'Ver os dados em tabela',
+srcEye:'FONTES E MÉTODO',srcTitle:'De onde vêm os números',updated:'atualizado em {d}',lastok:'última atualização bem-sucedida: {d}',
+s_inpe_referencia:'INPE, Programa Queimadas: focos do satélite de referência (Aqua/MODIS), arquivos anuais e mensais, filtrados para o bioma Amazônia.',
+s_inpe_todos_satelites:'INPE, Programa Queimadas: focos de todos os satélites (série anual por satélite), bioma Amazônia.',
+s_inpe_72h:'INPE, Programa Queimadas: arquivos diários, últimas 72 horas.',
+s_nasa_firms:'NASA FIRMS: detecções MODIS e VIIRS (S-NPP, NOAA-20, NOAA-21), recortadas pelo limite do bioma.',
+s_limite_bioma:'Limite do bioma Amazônia (INPE/TerraBrasilis ou IBGE), simplificado, usado para recortar os dados da NASA.',
+s_mapbiomas:'MapBiomas Fogo: estatísticas de área queimada mensal por território, somadas por ano para o bioma Amazônia.',
+s_cams:'Fumaça: modelo CAMS do Copernicus, consultado ao vivo pela API da Open-Meteo.',
+gen:'Dados gerados em {d}. A atualização automática roda duas vezes por dia.',
+footer:'Aliança Incêndios Florestais Zero na Amazônia · Iniciativa hospedada pela Fundação Amazônia Sustentável (FAS)',
+year:'Ano',month:'Mês',focos:'Focos',ha:'Hectares',state:'Estado',date:'Data',sensor:'Sensor',
+months:['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez']},
+en:{pageTitle:'Data dashboard',brand1:'Zero Forest Fires Alliance',brand2:'in the Amazon',back:'← Back to the letter',eye:'DATA DASHBOARD · AMAZON BIOME',title:'Fire in the Amazon in numbers',
+intro:'Active fire detections by sensor, historical series, burned area and smoke, for the Amazon biome only. Data are updated automatically twice a day from public sources.',
+sample:'Note: the figures on this page are still SAMPLE DATA, fictitious, for layout testing. They will be replaced with real data on the first automatic update.',
+kpiTitle:'Summary',k1:'fire detections this year through {d} (reference satellite)',k1s:'{p} in the same period of {y}',k2:'detections in the last 72 h (INPE + NASA FIRMS, all sensors)',k2s:'detection points; different sensors may record the same fire',
+k3:'hectares burned in {y} (MapBiomas Fire)',k3s:'burned area mapped from Landsat imagery',k4:'µg/m³ of PM2.5 now, highest among the cities',k4s:'{c} · WHO guideline: 15 (24-h mean)',
+serieEye:'HISTORICAL SERIES',serieTitle:'Fire detections by year and by sensor',serieLead:'INPE\'s reference satellite (MODIS on Aqua) allows years to be compared since 2003. Other sensors show each satellite\'s own series.',
+sensorWarn:'Sensors cannot be added up or compared with each other: VIIRS sees 375 m pixels and detects far more fires than MODIS (1 km). Compare years within the same sensor.',
+sensorLabel:'Sensor/satellite',ref:'(reference)',partial:'current year, through {d}',
+mensalEye:'CURRENT YEAR',mensalTitle:'How {y} compares',mensalLead:'Monthly detections from the reference satellite in the Amazon biome: this year, last year and the {a}–{b} average.',monthChart:'Detections per month',statesChart:'Detections by state this year, through {d}',
+cur:'{y}',prev:'{y}',mean:'{a}–{b} average',prevSame:'{y}, same period',
+mapEye:'LAST 72 HOURS',mapTitle:'Where the fire is now',mapLead:'Each point is an active fire detection in the Amazon biome, by source and sensor family. Use the checkboxes to toggle layers.',
+mapFilters:'Map filters',famOther:'Geostationary and others',mapNote:'Sources: INPE Queimadas Program (all satellites) and NASA FIRMS (MODIS and VIIRS). The same fire can appear in more than one sensor and in both sources.',
+mapCount:'{n} points shown of {t}',firmsChart:'NASA FIRMS: detections per day and sensor',
+mbEye:'BURNED AREA',mbTitle:'Burned area per year since 1985',mbLead:'MapBiomas Fire maps fire scars with 30 m Landsat imagery. It is the best measure of how much actually burned, unlike detection counts.',
+mbNote:'MapBiomas Fire, Collection {c}. Amazon biome.',
+smokeEye:'SMOKE',smokeTitle:'Fine particulate matter (PM2.5) in Amazon cities',smokeLead:'Hourly PM2.5 concentration over the last 5 days and the forecast for the next 3, estimated by the Copernicus (CAMS) model.',
+city:'City',smokeNote:'Source: CAMS (Copernicus Atmosphere Monitoring Service) via Open-Meteo. Model values, not station measurements. The dashed line is the WHO daily guideline (15 µg/m³, 24-h mean).',
+smokeTable:'Summary by city',colCity:'City',colNow:'Now',colMean:'Last 24 h mean',colMax:'Forecast max (3 days)',who:'WHO guideline (24 h): 15',obs:'Past days',fcst:'Forecast',
+loading:'Loading…',nodata:'Data currently unavailable.',table:'View the data as a table',
+srcEye:'SOURCES AND METHOD',srcTitle:'Where the numbers come from',updated:'updated {d}',lastok:'last successful update: {d}',
+s_inpe_referencia:'INPE Queimadas Program: reference satellite (Aqua/MODIS) detections, annual and monthly files, filtered to the Amazon biome.',
+s_inpe_todos_satelites:'INPE Queimadas Program: detections from all satellites (annual series per satellite), Amazon biome.',
+s_inpe_72h:'INPE Queimadas Program: daily files, last 72 hours.',
+s_nasa_firms:'NASA FIRMS: MODIS and VIIRS (S-NPP, NOAA-20, NOAA-21) detections, clipped to the biome boundary.',
+s_limite_bioma:'Amazon biome boundary (INPE/TerraBrasilis or IBGE), simplified, used to clip NASA data.',
+s_mapbiomas:'MapBiomas Fire: monthly burned area statistics by territory, summed per year for the Amazon biome.',
+s_cams:'Smoke: Copernicus CAMS model, queried live through the Open-Meteo API.',
+gen:'Data generated on {d}. The automatic update runs twice a day.',
+footer:'Zero Forest Fires in the Amazon Alliance · An initiative hosted by the Fundação Amazônia Sustentável (FAS)',
+year:'Year',month:'Month',focos:'Detections',ha:'Hectares',state:'State',date:'Date',sensor:'Sensor',
+months:['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']},
+es:{pageTitle:'Panel de datos',brand1:'Alianza Incendios Forestales Cero',brand2:'en la Amazonía',back:'← Volver a la carta',eye:'PANEL DE DATOS · BIOMA AMAZONÍA',title:'El fuego en la Amazonía en cifras',
+intro:'Focos de calor por sensor, serie histórica, área quemada y humo, solo para el bioma Amazonía. Los datos se actualizan automáticamente dos veces al día a partir de fuentes públicas.',
+sample:'Atención: las cifras de esta página aún son DATOS DE EJEMPLO, ficticios, para probar el diseño. Serán reemplazados por los datos reales en la primera actualización automática.',
+kpiTitle:'Resumen',k1:'focos en el año hasta el {d} (satélite de referencia)',k1s:'{p} en el mismo período de {y}',k2:'focos en las últimas 72 h (INPE + NASA FIRMS, todos los sensores)',k2s:'puntos de detección; sensores distintos pueden registrar el mismo fuego',
+k3:'hectáreas quemadas en {y} (MapBiomas Fuego)',k3s:'área quemada mapeada con imágenes Landsat',k4:'µg/m³ de MP2,5 ahora, mayor valor entre las ciudades',k4s:'{c} · directriz de la OMS: 15 (media de 24 h)',
+serieEye:'SERIE HISTÓRICA',serieTitle:'Focos de calor por año y por sensor',serieLead:'El satélite de referencia del INPE (MODIS a bordo del Aqua) permite comparar años desde 2003. Los demás sensores muestran la serie de cada satélite por separado.',
+sensorWarn:'Los sensores no se pueden sumar ni comparar entre sí: el VIIRS ve píxeles de 375 m y detecta muchos más focos que el MODIS (1 km). Compare años dentro del mismo sensor.',
+sensorLabel:'Sensor/satélite',ref:'(referencia)',partial:'año en curso, hasta el {d}',
+mensalEye:'AÑO EN CURSO',mensalTitle:'Cómo se compara {y}',mensalLead:'Focos por mes del satélite de referencia en el bioma Amazonía: año actual, año anterior y el promedio {a}–{b}.',monthChart:'Focos por mes',statesChart:'Focos por estado en el año, hasta el {d}',
+cur:'{y}',prev:'{y}',mean:'Promedio {a}–{b}',prevSame:'{y}, mismo período',
+mapEye:'ÚLTIMAS 72 HORAS',mapTitle:'Dónde está el fuego ahora',mapLead:'Cada punto es una detección de foco de calor en el bioma Amazonía, por fuente y familia de sensor. Use las casillas para activar y desactivar las capas.',
+mapFilters:'Filtros del mapa',famOther:'Geoestacionarios y otros',mapNote:'Fuentes: INPE, Programa Queimadas (todos los satélites) y NASA FIRMS (MODIS y VIIRS). Un mismo fuego puede aparecer en más de un sensor y en ambas fuentes.',
+mapCount:'{n} puntos mostrados de {t}',firmsChart:'NASA FIRMS: detecciones por día y por sensor',
+mbEye:'ÁREA QUEMADA',mbTitle:'Área quemada por año desde 1985',mbLead:'MapBiomas Fuego mapea las cicatrices de fuego con imágenes Landsat de 30 m. Es la mejor medida de cuánto se quemó efectivamente, a diferencia del conteo de focos.',
+mbNote:'MapBiomas Fuego, Colección {c}. Bioma Amazonía.',
+smokeEye:'HUMO',smokeTitle:'Partículas finas (MP2,5) en las ciudades de la Amazonía',smokeLead:'Concentración horaria de MP2,5 en los últimos 5 días y previsión para los próximos 3, estimada por el modelo del Copernicus (CAMS).',
+city:'Ciudad',smokeNote:'Fuente: CAMS (Copernicus Atmosphere Monitoring Service) vía Open-Meteo. Valores de modelo, no de estaciones de medición. La línea discontinua es la directriz diaria de la OMS (15 µg/m³, media de 24 h).',
+smokeTable:'Resumen por ciudad',colCity:'Ciudad',colNow:'Ahora',colMean:'Media últimas 24 h',colMax:'Máximo previsto (3 días)',who:'Directriz OMS (24 h): 15',obs:'Últimos días',fcst:'Previsión',
+loading:'Cargando…',nodata:'Datos no disponibles por el momento.',table:'Ver los datos en tabla',
+srcEye:'FUENTES Y MÉTODO',srcTitle:'De dónde vienen las cifras',updated:'actualizado el {d}',lastok:'última actualización exitosa: {d}',
+s_inpe_referencia:'INPE, Programa Queimadas: focos del satélite de referencia (Aqua/MODIS), archivos anuales y mensuales, filtrados para el bioma Amazonía.',
+s_inpe_todos_satelites:'INPE, Programa Queimadas: focos de todos los satélites (serie anual por satélite), bioma Amazonía.',
+s_inpe_72h:'INPE, Programa Queimadas: archivos diarios, últimas 72 horas.',
+s_nasa_firms:'NASA FIRMS: detecciones MODIS y VIIRS (S-NPP, NOAA-20, NOAA-21), recortadas por el límite del bioma.',
+s_limite_bioma:'Límite del bioma Amazonía (INPE/TerraBrasilis o IBGE), simplificado, usado para recortar los datos de la NASA.',
+s_mapbiomas:'MapBiomas Fuego: estadísticas de área quemada mensual por territorio, sumadas por año para el bioma Amazonía.',
+s_cams:'Humo: modelo CAMS de Copernicus, consultado en vivo a través de la API de Open-Meteo.',
+gen:'Datos generados el {d}. La actualización automática se ejecuta dos veces al día.',
+footer:'Alianza Incendios Forestales Cero en la Amazonía · Iniciativa alojada por la Fundação Amazônia Sustentável (FAS)',
+year:'Año',month:'Mes',focos:'Focos',ha:'Hectáreas',state:'Estado',date:'Fecha',sensor:'Sensor',
+months:['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic']}
+};
+var SRC_LINKS={inpe_referencia:'https://dataserver-coids.inpe.br/queimadas/queimadas/focos/csv/anual/Brasil_sat_ref/',inpe_todos_satelites:'https://dataserver-coids.inpe.br/queimadas/queimadas/focos/csv/anual/Brasil_todos_sats/',
+inpe_72h:'https://dataserver-coids.inpe.br/queimadas/queimadas/focos/csv/diario/Brasil/',nasa_firms:'https://firms.modaps.eosdis.nasa.gov/',limite_bioma:'https://terrabrasilis.dpi.inpe.br/',mapbiomas:'https://brasil.mapbiomas.org/en/estatisticas/',cams:'https://open-meteo.com/en/docs/air-quality-api'};
+var CITIES=[['Manaus',-3.119,-60.022],['Belém',-1.456,-48.502],['Porto Velho',-8.761,-63.904],['Rio Branco',-9.975,-67.825],['Boa Vista',2.82,-60.673],['Macapá',0.035,-51.07],['Santarém',-2.443,-54.708],['Marabá',-5.368,-49.117],['Altamira',-3.204,-52.21]];
+var LOC={pt:'pt-BR',en:'en-US',es:'es-ES'};
+var lang=(function(){var q=new URLSearchParams(location.search).get('lang');if(LANGS.indexOf(q)>=0)return q;try{var s=localStorage.getItem('painel-lang');if(LANGS.indexOf(s)>=0)return s;}catch(e){}return 'pt';})();
+var D={}, smoke=null, map=null, layers=null;
+function t(k,o){var s=(T[lang][k]!=null?T[lang][k]:T.pt[k]);if(o)for(var x in o)s=String(s).split('{'+x+'}').join(o[x]);return s;}
+function nf(v,d){return v==null||isNaN(v)?'–':Number(v).toLocaleString(LOC[lang],{maximumFractionDigits:d||0});}
+function compact(v){return Number(v).toLocaleString(LOC[lang],{notation:'compact',maximumFractionDigits:1});}
+function fdate(s){if(!s)return '–';var d=new Date(s.length===10?s+'T12:00:00Z':s);return d.toLocaleDateString(LOC[lang],{day:'numeric',month:'short',year:'numeric'});}
+function fdt(s){if(!s)return '–';var d=new Date(s);return d.toLocaleString(LOC[lang],{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'America/Manaus'})+' (Manaus)';}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function fam(s){s=String(s).toUpperCase();if(/AQUA|TERRA|MODIS/.test(s))return 'MODIS';if(/NPP|VIIRS|NOAA-2\d/.test(s))return 'VIIRS';return 'OUTROS';}
+var FAMC={MODIS:'#e76624',VIIRS:'#338ced',OUTROS:'#00a888'};
+
+/* ---------- tooltip ---------- */
+var tip=document.getElementById('tip');
+function showTip(html,x,y){tip.innerHTML=html;tip.style.display='block';var w=tip.offsetWidth,h=tip.offsetHeight;var L=Math.min(window.innerWidth-w-8,x+14),Tp=y-h-12<4?y+16:y-h-12;tip.style.left=L+'px';tip.style.top=Tp+'px';}
+function hideTip(){tip.style.display='none';}
+function bindTips(svg){svg.querySelectorAll('[data-tip]').forEach(function(m){
+m.addEventListener('mousemove',function(e){showTip(m.getAttribute('data-tip'),e.clientX,e.clientY);});
+m.addEventListener('mouseleave',hideTip);
+m.addEventListener('focus',function(){var r=m.getBoundingClientRect();showTip(m.getAttribute('data-tip'),r.left+r.width/2,r.top);});
+m.addEventListener('blur',hideTip);});}
+
+/* ---------- mini chart lib (SVG) ---------- */
+function niceMax(v){if(!(v>0))return 1;var p=Math.pow(10,Math.floor(Math.log10(v)));var n=v/p;return (n<=1?1:n<=2?2:n<=2.5?2.5:n<=5?5:10)*p;}
+function axisY(W,H,m,max,fmt){var s='',k=4;for(var i=0;i<=k;i++){var v=max*i/k,y=H-m.b-(H-m.t-m.b)*i/k;s+='<line x1="'+m.l+'" x2="'+(W-m.r)+'" y1="'+y+'" y2="'+y+'" stroke="#2A4034" stroke-width="1"/>';s+='<text x="'+(m.l-8)+'" y="'+(y+4)+'" text-anchor="end">'+(fmt||compact)(v)+'</text>';}return s;}
+function bars(el,labels,values,o){o=o||{};var W=Math.max(320,el.clientWidth||900),H=o.h||300,m={t:16,r:12,b:34,l:56};
+var max=niceMax(Math.max.apply(null,values.filter(function(v){return v!=null;}).concat([0]))),n=labels.length,bw=(W-m.l-m.r)/n,gap=Math.min(2,bw*.2);
+var s='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(o.aria||'')+'">'+axisY(W,H,m,max,o.fmt);
+var every=Math.ceil(n/(W/48));
+labels.forEach(function(lb,i){var v=values[i];if(v==null)return;var h=(H-m.t-m.b)*v/max,x=m.l+i*bw+gap/2,y=H-m.b-h,w=Math.max(1,bw-gap),r=Math.min(4,w/2,h);
+var fill=(o.colors&&o.colors[i])||o.color||'#F28A4E';
+s+='<path class="mark" tabindex="0" fill="'+fill+'"'+(o.pattern&&o.pattern[i]?' fill-opacity=".45" stroke="'+fill+'" stroke-dasharray="3 2"':'')+' d="M'+x+','+(H-m.b)+'V'+(y+r)+'q0,-'+r+' '+r+',-'+r+'H'+(x+w-r)+'q'+r+',0 '+r+','+r+'V'+(H-m.b)+'Z" data-tip="'+esc('<b>'+lb+'</b><br>'+(o.tipfmt?o.tipfmt(v,i):nf(v)))+'"/>';
+if(i%every===0||i===n-1)s+='<text x="'+(x+w/2)+'" y="'+(H-m.b+18)+'" text-anchor="middle">'+lb+'</text>';});
+el.innerHTML=s+'</svg>';bindTips(el.querySelector('svg'));}
+function lines(el,labels,series,o){o=o||{};var W=Math.max(320,el.clientWidth||900),H=o.h||300,m={t:16,r:16,b:34,l:56};
+var all=[];series.forEach(function(sr){sr.values.forEach(function(v){if(v!=null)all.push(v);});});if(o.ref!=null)all.push(o.ref);
+var max=niceMax(Math.max.apply(null,all.concat([0]))),n=labels.length,step=(W-m.l-m.r)/Math.max(1,n-1);
+function X(i){return m.l+i*step;}function Y(v){return H-m.b-(H-m.t-m.b)*v/max;}
+var s='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(o.aria||'')+'">'+axisY(W,H,m,max,o.fmt);
+if(o.split!=null){s+='<rect x="'+X(o.split)+'" y="'+m.t+'" width="'+(W-m.r-X(o.split))+'" height="'+(H-m.t-m.b)+'" fill="#ffffff" fill-opacity=".04"/>';}
+if(o.ref!=null){s+='<line x1="'+m.l+'" x2="'+(W-m.r)+'" y1="'+Y(o.ref)+'" y2="'+Y(o.ref)+'" stroke="#EEF0EA" stroke-width="1.5" stroke-dasharray="5 4"/><text x="'+(m.l+6)+'" y="'+(Y(o.ref)-6)+'" text-anchor="start" style="fill:#EEF0EA">'+esc(o.refLabel||'')+'</text>';}
+var every=o.every||Math.ceil(n/(W/60));
+labels.forEach(function(lb,i){if(i%every===0)s+='<text x="'+X(i)+'" y="'+(H-m.b+18)+'" text-anchor="middle">'+(o.xlab?o.xlab(lb,i):lb)+'</text>';});
+series.forEach(function(sr){var d='',pen=false;sr.values.forEach(function(v,i){if(v==null){pen=false;return;}d+=(pen?'L':'M')+X(i).toFixed(1)+','+Y(v).toFixed(1);pen=true;});
+s+='<path d="'+d+'" fill="none" stroke="'+sr.color+'" stroke-width="2"'+(sr.dash?' stroke-dasharray="6 4"':'')+' stroke-linejoin="round" stroke-linecap="round"/>';
+if(o.dots!==false&&n<=40)sr.values.forEach(function(v,i){if(v!=null)s+='<circle cx="'+X(i)+'" cy="'+Y(v)+'" r="4" fill="'+sr.color+'" stroke="#16291F" stroke-width="2"/>';});});
+var hw=Math.max(step,6);
+labels.forEach(function(lb,i){var parts=series.map(function(sr){return sr.values[i]==null?'':'<span style="color:'+sr.color+'">●</span> '+esc(sr.name)+': '+(o.tipfmt?o.tipfmt(sr.values[i]):nf(sr.values[i]));}).filter(Boolean);
+if(!parts.length)return;s+='<rect class="mark" tabindex="'+(n<=40?0:-1)+'" x="'+(X(i)-hw/2)+'" y="'+m.t+'" width="'+hw+'" height="'+(H-m.t-m.b)+'" fill="transparent" data-tip="'+esc('<b>'+(o.tiplab?o.tiplab(lb,i):lb)+'</b><br>'+parts.join('<br>'))+'"/>';});
+el.innerHTML=s+'</svg>';bindTips(el.querySelector('svg'));}
+function hbars(el,rows,o){var W=Math.max(320,el.clientWidth||600),rh=30,m={t:8,r:70,b:8,l:44},H=m.t+m.b+rows.length*rh;
+var max=niceMax(Math.max.apply(null,rows.map(function(r){return Math.max(r[1],r[2]||0);}).concat([0])));
+var s='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(o.aria||'')+'">';
+rows.forEach(function(r,i){var y=m.t+i*rh,w=(W-m.l-m.r)*r[1]/max,h=rh-10,rad=Math.min(4,w);
+s+='<text x="'+(m.l-8)+'" y="'+(y+h/2+4)+'" text-anchor="end" style="fill:#EEF0EA;font-weight:600">'+esc(r[0])+'</text>';
+s+='<path class="mark" tabindex="0" fill="#F28A4E" d="M'+m.l+','+y+'H'+(m.l+w-rad)+'q'+rad+',0 '+rad+','+rad+'V'+(y+h-rad)+'q0,'+rad+' -'+rad+','+rad+'H'+m.l+'Z" data-tip="'+esc('<b>'+r[0]+'</b><br>'+o.cur+': '+nf(r[1])+(r[2]!=null?'<br>'+o.prev+': '+nf(r[2]):''))+'"/>';
+if(r[2]!=null){var px=m.l+(W-m.l-m.r)*r[2]/max;s+='<line x1="'+px+'" x2="'+px+'" y1="'+(y-3)+'" y2="'+(y+h+3)+'" stroke="#EEF0EA" stroke-width="3" stroke-linecap="round"/>';}
+s+='<text x="'+(m.l+w+8)+'" y="'+(y+h/2+4)+'">'+nf(r[1])+'</text>';});
+el.innerHTML=s+'</svg>';bindTips(el.querySelector('svg'));}
+function table(el,head,rows){el.innerHTML='<table><thead><tr>'+head.map(function(h,i){return '<th'+(i?' class="n"':'')+' scope="col">'+esc(h)+'</th>';}).join('')+'</tr></thead><tbody>'+rows.map(function(r){return '<tr>'+r.map(function(c,i){return i?'<td class="n">'+c+'</td>':'<th scope="row">'+esc(c)+'</th>';}).join('')+'</tr>';}).join('')+'</tbody></table>';}
+function legend(el,items){el.innerHTML=items.map(function(it){return '<span><i class="sw '+(it.kind||'')+'" style="'+(it.kind==='dash'?'border-color:':'background:')+it.color+'"></i>'+esc(it.label)+'</span>';}).join('');}
+function empty(el){el.innerHTML='<p class="empty">'+esc(t('nodata'))+'</p>';}
+
+/* ---------- data ---------- */
+function getJSON(n){return fetch(DATA+n,{cache:'no-cache'}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json();}).catch(function(){return null;});}
+
+function renderText(){document.documentElement.lang=LOC[lang];document.title=t('pageTitle')+' · '+t('brand1')+' '+t('brand2');
+var cy=(D.ref&&D.ref.current_year)||new Date().getFullYear();
+document.querySelectorAll('[data-t]').forEach(function(el){var k=el.getAttribute('data-t');var o={y:cy,d:D.ref?fdate(D.ref.through):'',a:2003,b:cy-1};el.textContent=t(k,o);});
+document.querySelectorAll('.langs button').forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-lang')===lang);});
+var site={pt:'../',en:'../en/',es:'../es/'}[lang];document.getElementById('home').href=site;document.getElementById('backlink').href=site;
+document.getElementById('sampleBanner').hidden=!['meta','ref','sats','pts','firms','mb'].some(function(k){return D[k]&&D[k].sample;});}
+
+function renderKPIs(){var el=document.getElementById('kpis'),k=[];var r=D.ref;
+if(r&&r.states_ytd){var c=0,p=0,sc=r.states_ytd.current||{},sp=r.states_ytd.previous_year_same_period||{};for(var u in sc)c+=sc[u];for(u in sp)p+=sp[u];
+k.push('<div class="kpi"><span class="v">'+nf(c)+'</span><span class="l">'+esc(t('k1',{d:fdate(r.through)}))+'</span><span class="s">'+esc(t('k1s',{p:nf(p),y:r.current_year-1}))+'</span></div>');}
+if(D.pts&&D.pts.points)k.push('<div class="kpi"><span class="v">'+nf(D.pts.points.length)+'</span><span class="l">'+esc(t('k2'))+'</span><span class="s">'+esc(t('k2s'))+'</span></div>');
+if(D.mb&&D.mb.annual){var ys=Object.keys(D.mb.annual).sort(),ly=ys[ys.length-1];k.push('<div class="kpi"><span class="v">'+compact(D.mb.annual[ly])+'</span><span class="l">'+esc(t('k3',{y:ly}))+'</span><span class="s">'+esc(t('k3s'))+'</span></div>');}
+if(smoke&&smoke.length){var best=null;smoke.forEach(function(c){if(c.now!=null&&(!best||c.now>best.now))best=c;});if(best)k.push('<div class="kpi"><span class="v">'+nf(best.now)+'</span><span class="l">'+esc(t('k4'))+'</span><span class="s">'+esc(t('k4s',{c:best.name}))+'</span></div>');}
+el.innerHTML=k.join('')||'<p class="empty">'+esc(t('nodata'))+'</p>';}
+
+function renderSerie(){var sel=document.getElementById('satSel'),ch=document.getElementById('chSerie');
+var sats=(D.sats&&D.sats.satellites)||{};var opts=[['AQUA_M-T','AQUA_M-T · MODIS '+t('ref')]];
+Object.keys(sats).filter(function(s){return s!=='AQUA_M-T';}).sort(function(a,b){return fam(a).localeCompare(fam(b))||a.localeCompare(b);}).forEach(function(s){opts.push([s,s+' · '+({MODIS:'MODIS',VIIRS:'VIIRS',OUTROS:t('famOther')}[fam(s)])]);});
+var cur=sel.value||'AQUA_M-T';sel.innerHTML=opts.map(function(o){return '<option value="'+esc(o[0])+'"'+(o[0]===cur?' selected':'')+'>'+esc(o[1])+'</option>';}).join('');
+var series=cur==='AQUA_M-T'&&D.ref?D.ref.annual:sats[cur];if(!series){empty(ch);return;}
+var ys=Object.keys(series).sort(),cy=String((D.ref&&D.ref.current_year)||(D.sats&&D.sats.current_year));
+var vals=ys.map(function(y){return series[y];});var col=FAMC[fam(cur)];
+bars(ch,ys,vals,{color:cur==='AQUA_M-T'?'#F28A4E':col,pattern:ys.map(function(y){return y===cy;}),aria:t('serieTitle')+': '+cur,tipfmt:function(v,i){return nf(v)+' '+t('focos').toLowerCase()+(ys[i]===cy?'<br>'+t('partial',{d:fdate((D.ref||D.sats).through)}):'');}});
+document.getElementById('serieNote').textContent=(ys.indexOf(cy)>=0?t('year')+' '+cy+': '+t('partial',{d:fdate((D.ref||D.sats).through)})+'. ':'')+'INPE, Programa Queimadas.';
+table(document.getElementById('tbSerie'),[t('year'),t('focos')+' · '+cur],ys.map(function(y){return [y,nf(series[y])];}));}
+
+function renderMensal(){var r=D.ref,ch=document.getElementById('chMensal');if(!r||!r.monthly){empty(ch);return;}
+var cy=r.current_year,m=r.monthly,cur=m[cy]||[],prev=m[cy-1]||[],now=new Date(r.through+'T12:00:00Z').getUTCMonth();
+var closed=Object.keys(m).filter(function(y){return +y<cy;}),a=Math.min.apply(null,closed),b=Math.max.apply(null,closed);
+var mean=[];for(var i=0;i<12;i++){var s=0;closed.forEach(function(y){s+=m[y][i]||0;});mean.push(closed.length?Math.round(s/closed.length):null);}
+var curV=cur.map(function(v,i){return i<=now?v:null;});
+var S=[{name:t('mean',{a:a,b:b}),values:mean,color:'#00a888',dash:true},{name:String(cy-1),values:prev,color:'#338ced'},{name:String(cy),values:curV,color:'#e76624'}];
+legend(document.getElementById('lgMensal'),[{label:String(cy),color:'#e76624',kind:'line'},{label:String(cy-1),color:'#338ced',kind:'line'},{label:t('mean',{a:a,b:b}),color:'#00a888',kind:'dash'}]);
+lines(ch,T[lang].months,S,{every:1,aria:t('monthChart')});
+table(document.getElementById('tbMensal'),[t('month'),String(cy),String(cy-1),t('mean',{a:a,b:b})],T[lang].months.map(function(mo,i){return [mo,nf(curV[i]),nf(prev[i]),nf(mean[i])];}));
+var st=r.states_ytd,ce=document.getElementById('chEstados');if(!st){empty(ce);return;}
+var rows=Object.keys(st.current).map(function(u){return [u,st.current[u],(st.previous_year_same_period||{})[u]!=null?st.previous_year_same_period[u]:null];}).sort(function(x,y){return y[1]-x[1];});
+legend(document.getElementById('lgEstados'),[{label:String(cy),color:'#F28A4E'},{label:t('prevSame',{y:cy-1}),color:'#EEF0EA',kind:'line'}]);
+hbars(ce,rows,{cur:String(cy),prev:t('prevSame',{y:cy-1}),aria:t('statesChart',{d:fdate(st.through)})});
+table(document.getElementById('tbEstados'),[t('state'),String(cy),t('prevSame',{y:cy-1})],rows.map(function(r){return [r[0],nf(r[1]),nf(r[2])];}));}
+
+function renderFirms(){var f=D.firms,ch=document.getElementById('chFirms');if(!f||!f.daily_by_sensor){empty(ch);return;}
+var sensors=Object.keys(f.daily_by_sensor),days={};sensors.forEach(function(s){Object.keys(f.daily_by_sensor[s]).forEach(function(d){days[d]=1;});});days=Object.keys(days).sort();
+var rows=[];sensors.forEach(function(s){days.forEach(function(d){rows.push([s,d,f.daily_by_sensor[s][d]||0]);});});
+var labels=rows.map(function(r){return fdate(r[1]).replace(/ de \d{4}|, \d{4}| \d{4}/,'');}),vals=rows.map(function(r){return r[2];}),cols=rows.map(function(r){return FAMC[fam(r[0])];});
+legend(document.getElementById('lgFirms'),[{label:'MODIS',color:FAMC.MODIS},{label:'VIIRS (S-NPP, NOAA-20, NOAA-21)',color:FAMC.VIIRS}]);
+bars(ch,labels,vals,{colors:cols,h:240,aria:t('firmsChart'),tipfmt:function(v,i){return esc(rows[i][0])+'<br>'+nf(v);}});
+table(document.getElementById('tbFirms'),[t('sensor'),t('date'),t('focos')],rows.map(function(r){return [r[0],esc(fdate(r[1])),nf(r[2])];}));}
+
+function renderMB(){var mb=D.mb,ch=document.getElementById('chMB');if(!mb||!mb.annual||!Object.keys(mb.annual).length){empty(ch);document.getElementById('mbNote').textContent='';return;}
+var ys=Object.keys(mb.annual).sort(),vals=ys.map(function(y){return mb.annual[y];});
+bars(ch,ys,vals,{color:'#F28A4E',aria:t('mbTitle'),fmt:compact,tipfmt:function(v){return nf(v)+' ha';}});
+document.getElementById('mbNote').textContent=t('mbNote',{c:mb.collection||'–'});
+table(document.getElementById('tbMB'),[t('year'),t('ha')],ys.map(function(y){return [y,nf(mb.annual[y])];}));}
+
+/* ---------- map ---------- */
+function filteredPoints(){var P=(D.pts&&D.pts.points)||[];var src={INPE:document.getElementById('srcINPE').checked,FIRMS:document.getElementById('srcFIRMS').checked};
+var fams={};document.querySelectorAll('.fam').forEach(function(c){fams[c.value]=c.checked;});
+return P.filter(function(p){return src[p[3]]&&fams[fam(p[2])];});}
+function renderMap(){var el=document.getElementById('map');var P=filteredPoints(),total=(D.pts&&D.pts.points||[]).length;
+document.getElementById('mapCount').textContent=t('mapCount',{n:nf(P.length),t:nf(total)});
+if(window.L){if(!map){map=L.map(el,{preferCanvas:true,scrollWheelZoom:false}).setView([-5,-60],5);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{attribution:'© OpenStreetMap © CARTO',subdomains:'abcd',maxZoom:12}).addTo(map);
+if(D.biome)L.geoJSON(D.biome,{style:{color:'#EEF0EA',weight:1.5,fill:false,opacity:.8}}).addTo(map);}
+if(layers)map.removeLayer(layers);layers=L.layerGroup();
+P.forEach(function(p){L.circleMarker([p[0],p[1]],{radius:3.5,color:'#10201A',weight:1,fillColor:FAMC[fam(p[2])],fillOpacity:.9}).bindPopup('<b>'+esc(p[2])+'</b> · '+esc(p[3])+'<br>'+fdt(p[4])).addTo(layers);});
+layers.addTo(map);return;}
+// alternativa sem Leaflet: SVG em projeção equiretangular
+var W=Math.max(320,el.clientWidth||900),H=el.clientHeight||520,b=[-74.5,-17,-43.5,5.8];
+var sx=W/(b[2]-b[0]),sy=H/(b[3]-b[1]),sc=Math.min(sx,sy),ox=(W-(b[2]-b[0])*sc)/2,oy=(H-(b[3]-b[1])*sc)/2;
+function X(lon){return ox+(lon-b[0])*sc;}function Y(lat){return oy+(b[3]-lat)*sc;}
+var s='<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:100%" role="img" aria-label="'+esc(t('mapTitle'))+'">';
+for(var lon=-70;lon<=-45;lon+=5)s+='<line x1="'+X(lon)+'" x2="'+X(lon)+'" y1="0" y2="'+H+'" stroke="#2A4034"/><text x="'+(X(lon)+4)+'" y="'+(H-6)+'" style="fill:#A9B5AC;font-size:11px">'+lon+'°</text>';
+for(var lat=-15;lat<=5;lat+=5)s+='<line y1="'+Y(lat)+'" y2="'+Y(lat)+'" x1="0" x2="'+W+'" stroke="#2A4034"/><text y="'+(Y(lat)-4)+'" x="4" style="fill:#A9B5AC;font-size:11px">'+lat+'°</text>';
+if(D.biome)D.biome.features.forEach(function(f){var g=f.geometry,polys=g.type==='MultiPolygon'?g.coordinates:[g.coordinates];polys.forEach(function(poly){poly.forEach(function(ring){s+='<path d="M'+ring.map(function(c){return X(c[0]).toFixed(1)+','+Y(c[1]).toFixed(1);}).join('L')+'Z" fill="none" stroke="#EEF0EA" stroke-width="1.2" opacity=".8"/>';});});});
+P.forEach(function(p){s+='<circle cx="'+X(p[1]).toFixed(1)+'" cy="'+Y(p[0]).toFixed(1)+'" r="2.6" fill="'+FAMC[fam(p[2])]+'" fill-opacity=".9"/>';});
+el.innerHTML=s+'</svg>';}
+
+/* ---------- smoke (Open-Meteo / CAMS, ao vivo) ---------- */
+function loadSmoke(){var url='https://air-quality-api.open-meteo.com/v1/air-quality?latitude='+CITIES.map(function(c){return c[1];}).join(',')+'&longitude='+CITIES.map(function(c){return c[2];}).join(',')+'&hourly=pm2_5&past_days=5&forecast_days=3&timezone=America%2FManaus&domains=cams_global';
+return fetch(url).then(function(r){if(!r.ok)throw new Error(r.status);return r.json();}).then(function(j){if(!Array.isArray(j))j=[j];
+var nowISO=new Date(Date.now()-4*3600e3).toISOString().slice(0,13);
+smoke=j.map(function(d,k){var tt=d.hourly.time,v=d.hourly.pm2_5,idx=tt.findIndex(function(x){return x.slice(0,13)>=nowISO;});if(idx<0)idx=tt.length-1;
+var past=v.slice(Math.max(0,idx-24),idx).filter(function(x){return x!=null;}),fut=v.slice(idx).filter(function(x){return x!=null;});
+return {name:CITIES[k][0],time:tt,vals:v,idx:idx,now:v[idx],mean24:past.length?past.reduce(function(a,b){return a+b;},0)/past.length:null,max:fut.length?Math.max.apply(null,fut):null};});
+}).catch(function(){smoke=[];});}
+function renderSmoke(){var ch=document.getElementById('chSmoke'),sel=document.getElementById('citySel');
+var cur=sel.value||'Manaus';sel.innerHTML=CITIES.map(function(c){return '<option'+(c[0]===cur?' selected':'')+'>'+esc(c[0])+'</option>';}).join('');
+if(smoke===null){ch.innerHTML='<p class="empty">'+esc(t('loading'))+'</p>';return;}
+if(!smoke.length){empty(ch);document.getElementById('tbSmoke').innerHTML='';return;}
+var c=smoke.filter(function(x){return x.name===cur;})[0]||smoke[0];
+var obs=c.vals.map(function(v,i){return i<=c.idx?v:null;}),fc=c.vals.map(function(v,i){return i>=c.idx?v:null;});
+legend(document.getElementById('lgSmoke'),[{label:t('obs'),color:'#e76624',kind:'line'},{label:t('fcst'),color:'#338ced',kind:'line'},{label:t('who'),color:'#EEF0EA',kind:'dash'}]);
+lines(ch,c.time,[{name:t('obs'),values:obs,color:'#e76624'},{name:t('fcst'),values:fc,color:'#338ced'}],{ref:15,refLabel:t('who'),split:c.idx,dots:false,every:24,aria:t('smokeTitle')+': '+c.name,
+xlab:function(lb){return new Date(lb+':00').toLocaleDateString(LOC[lang],{day:'numeric',month:'short'});},tiplab:function(lb){return new Date(lb+':00').toLocaleString(LOC[lang],{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});},tipfmt:function(v){return nf(v,1)+' µg/m³';}});
+var rows=smoke.slice().sort(function(a,b){return (b.now||0)-(a.now||0);}).map(function(x){return [x.name,nf(x.now,1),nf(x.mean24,1),nf(x.max,1)];});
+table(document.getElementById('tbSmoke'),[t('colCity'),t('colNow'),t('colMean'),t('colMax')],rows);}
+
+function renderSources(){var ul=document.getElementById('srcList'),meta=(D.meta&&D.meta.sources)||{};
+var keys=['inpe_referencia','inpe_todos_satelites','inpe_72h','nasa_firms','limite_bioma','mapbiomas'];
+ul.innerHTML=keys.map(function(k){var m=meta[k]||{},st=m.status||'–';var extra=m.updated?' · '+t('updated',{d:fdt(m.updated)}):(m.last_ok?' · '+t('lastok',{d:fdt(m.last_ok)}):'');
+return '<li style="margin-bottom:8px">'+esc(t('s_'+k))+' <a href="'+SRC_LINKS[k]+'" target="_blank" rel="noopener">'+esc(SRC_LINKS[k].replace(/^https:\/\//,'').split('/')[0])+'</a><span class="status '+esc(st)+'">'+esc(st)+'</span>'+esc(extra)+'</li>';}).join('')
++'<li>'+esc(t('s_cams'))+' <a href="'+SRC_LINKS.cams+'" target="_blank" rel="noopener">open-meteo.com</a> · CAMS / Open-Meteo</li>';
+document.getElementById('genNote').textContent=D.meta&&D.meta.generated?t('gen',{d:fdt(D.meta.generated)}):'';}
+
+function renderAll(){renderText();renderKPIs();renderSerie();renderMensal();renderFirms();renderMB();renderMap();renderSmoke();renderSources();}
+
+document.querySelectorAll('.langs button').forEach(function(b){b.addEventListener('click',function(){lang=b.getAttribute('data-lang');try{localStorage.setItem('painel-lang',lang);}catch(e){}
+var u=new URL(location.href);u.searchParams.set('lang',lang);history.replaceState(null,'',u);renderAll();});});
+document.getElementById('satSel').addEventListener('change',renderSerie);
+document.getElementById('citySel').addEventListener('change',renderSmoke);
+['srcINPE','srcFIRMS'].forEach(function(id){document.getElementById(id).addEventListener('change',renderMap);});
+document.querySelectorAll('.fam').forEach(function(c){c.addEventListener('change',renderMap);});
+var rt;window.addEventListener('resize',function(){clearTimeout(rt);rt=setTimeout(function(){renderSerie();renderMensal();renderFirms();renderMB();renderSmoke();if(!window.L)renderMap();},200);});
+
+function start(){getJSON('meta.json').then(function(meta){var hasB=meta&&meta.sources&&meta.sources.limite_bioma&&(meta.sources.limite_bioma.status==='ok'||meta.sources.limite_bioma.last_ok);
+return Promise.all(['inpe_ref.json','inpe_sats.json','recent_points.json','firms.json','mapbiomas.json',hasB?'amazonia_bioma.geojson':null].map(function(n){return n?getJSON(n):Promise.resolve(null);})).then(function(r){return [meta].concat(r);});}).then(function(r){
+D={meta:r[0],ref:r[1],sats:r[2],pts:r[3],firms:r[4],mb:r[5],biome:r[6]};renderAll();
+loadSmoke().then(function(){renderKPIs();renderSmoke();});});}
+if(document.readyState==='complete')start();else window.addEventListener('load',start);
+})();
+</script>
+</body>
+</html>
