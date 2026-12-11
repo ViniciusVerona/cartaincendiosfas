@@ -499,10 +499,13 @@ def mapbiomas():
             for df in frames:
                 log('MapBiomas tabela', name, 'colunas:', [str(c) for c in df.columns][:40]); parse_mapbiomas_table(df, annual, monthly)
             continue
-        if not (low.endswith('.csv') or low.endswith('.xlsx') or low.endswith('.xls')):
+        if not low.endswith(('.csv', '.xlsx', '.xls', '.xlsm')):
             continue
-        if low.endswith(('.xlsx', '.xls')):
-            sheets = pd.read_excel(io.BytesIO(raw), sheet_name=None, dtype=object)
+        if 'BIOME' not in name.upper():  # só a tabela por bioma (as outras são grandes e não usadas)
+            continue
+        if low.endswith(('.xlsx', '.xls', '.xlsm')):
+            sheets = pd.read_excel(io.BytesIO(raw), sheet_name=None, dtype=object, engine='openpyxl' if not low.endswith('.xls') else None)
+            log('MapBiomas abas', name, list(sheets.keys()))
             frames = list(sheets.values())
         else:
             frames = [pd.read_csv(io.BytesIO(raw), sep=None, engine='python', dtype=object, encoding='utf-8-sig')]
