@@ -599,7 +599,7 @@ WFS_TERR = {
 }
 NAME_KEYS = {'tis': ['terrai_nom', 'terra_indigena', 'nome', 'no_ti', 'name'],
              'ucs': ['nome_uc', 'nome', 'no_uc', 'nm_uc', 'name']}
-EXTRA_KEYS = {'tis': ['etnia_nome', 'fase_ti', 'modalidade', 'uf_sigla'],
+EXTRA_KEYS = {'tis': ['no_grupo_etnico', 'ds_fase_ti', 'sg_uf'],
               'ucs': ['categoria', 'esfera', 'grupo', 'uf']}
 
 
@@ -687,7 +687,7 @@ def territorios(points, gj_biome):
         try:
             feats = _wfs_all(url, layer, bbox)
             log(label, layer, 'feições recebidas', len(feats), 'campos:', list((feats[0].get('properties') or {}).keys())[:25] if feats else [])
-            kp = lambda p, key=key: {'id': str(p.get('id') or p.get('gid') or p.get('terrai_cod') or p.get('cd_cnuc') or ''), 'nome': _pick(p, NAME_KEYS[key]),
+            kp = lambda p, key=key: {'id': str(p.get('id') or p.get('gid') or p.get('co_funai') or p.get('terrai_cod') or p.get('cd_cnuc') or ''), 'nome': _pick(p, NAME_KEYS[key]),
                                      **{k: str(v) for k, v in p.items() if k.lower() in EXTRA_KEYS[key] and v not in (None, '')}}
             out = _prep_geoms(feats, biome, 0.003, kp)
             if out:
