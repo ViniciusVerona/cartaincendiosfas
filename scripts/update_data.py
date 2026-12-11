@@ -589,6 +589,135 @@ def parse_mapbiomas_table(df, annual, monthly):
             annual[c] = annual.get(c, 0.0) + float(num(rows[c]).sum())
 
 
+# ---------------------------------------------------------------- Territórios (estados, municípios, TIs, UCs)
+UFS_AMZ = ['AC', 'AM', 'AP', 'PA', 'RO', 'RR', 'MT', 'MA', 'TO']
+IBGE_API = 'https://servicodados.ibge.gov.br/api'
+CRS84 = 'urn:ogc:def:crs:OGC::CRS84'
+WFS_TERR = {
+    'tis': ('FUNAI (CMR)', 'https://cmr.funai.gov.br/geoserver/ows', 'CMR-PUBLICO:lim_terra_indigena_a'),
+    'ucs': ('MMA (CNUC)', 'https://geoservicos.inde.gov.br/geoserver/MMA/ows', 'MMA:cnuc_26_07_31'),
+}
+NAME_KEYS = {'tis': ['terrai_nom', 'terra_indigena', 'nome', 'no_ti', 'name'],
+             'ucs': ['nome_uc', 'nome', 'no_uc', 'nm_uc', 'name']}
+EXTRA_KEYS = {'tis': ['etnia_nome', 'fase_ti', 'modalidade', 'uf_sigla'],
+              'ucs': ['categoria', 'esfera', 'grupo', 'uf']}
+
+
+def _wfs_all(url, layer, bbox, page=1000, max_pages=40):
+    feats = []
+    for i in range(max_pages):
+        params = {'service': 'WFS', 'version': '2.0.0', 'request': 'GetFeature', 'typeNames': layer,
+                  'outputFormat': 'application/json', 'srsName': CRS84, 'count': page, 'startIndex': i * page,
+                  'bbox': ','.join(str(v) for v in bbox) + ',' + CRS84}
+        r = get(url, params=params, timeout=300, tries=3)
+        doc = r.json()
+        batch = doc.get('features') or []
+        feats += batch
+        if len(batch) < page:
+            break
+    return feats
+
+
+def _pick(props, keys):
+    low = {k.lower(): v for k, v in props.items()}
+    for k in keys:
+        if k in low and low[k] not in (None, ''):
+            return str(low[k]).strip()
+    for k, v in low.items():
+        if 'nom' in k and v:
+            return str(v).strip()
+    return ''
+
+
+def _prep_geoms(features, biome, simplify, keep_props):
+    from shapely.geometry import shape, mapping
+    from shapely import set_precision
+    out = []
+    for f in features:
+        try:
+            g = shape(f['geometry'])
+            if not g.is_valid:
+                g = g.buffer(0)
+            if g.is_empty or (biome is not None and not g.intersects(biome)):
+                continue
+            g2 = set_precision(g.simplify(simplify, preserve_topology=True), 0.001)
+            if g2.is_empty:
+                continue
+            out.append({'type': 'Feature', 'properties': keep_props(f.get('properties') or {}), 'geometry': mapping(g2)})
+        except Exception as e:
+            log('aviso: geometria descartada', e)
+    return out
+
+
+def territorios(points, gj_biome):
+    from shapely.geometry import shape, Point
+    from shapely.strtree import STRtree
+    os.makedirs(path('territorios'), exist_ok=True)
+    biome = None
+    if gj_biome:
+        from shapely.ops import unary_union
+        biome = unary_union([shape(f['geometry']) for f in gj_biome['features']]).buffer(0)
+    bbox = list(AMZ_BBOX)
+    status = {}
+    def fresh(name, days=7):
+        f = path(f'territorios/{name}.geojson')
+        return os.path.exists(f) and (time.time() - os.path.getmtime(f)) < days * 86400 and os.path.getsize(f) > 200
+    # estados e municípios (IBGE)
+    if not (fresh('estados') and fresh('municipios')):
+        est, mun = [], []
+        for uf in UFS_AMZ:
+            try:
+                nome_uf = get(f'{IBGE_API}/v1/localidades/estados/{uf}', timeout=60).json().get('nome', uf)
+                e = get(f'{IBGE_API}/v4/malhas/estados/{uf}', params={'qualidade': 'minima', 'formato': 'application/vnd.geo+json'}, timeout=120).json()
+                est += _prep_geoms(e.get('features', []), None, 0.01, lambda p, uf=uf, n=nome_uf: {'id': uf, 'nome': n, 'uf': uf})
+                nomes = {str(m['id']): m['nome'] for m in get(f'{IBGE_API}/v1/localidades/estados/{uf}/municipios', timeout=60).json()}
+                m = get(f'{IBGE_API}/v4/malhas/estados/{uf}', params={'intrarregiao': 'municipio', 'qualidade': 'minima', 'formato': 'application/vnd.geo+json'}, timeout=180).json()
+                mun += _prep_geoms(m.get('features', []), biome, 0.005, lambda p, uf=uf: {'id': str(p.get('codarea', '')), 'nome': nomes.get(str(p.get('codarea', '')), str(p.get('codarea', ''))), 'uf': uf})
+                log('IBGE', uf, 'municípios no bioma', sum(1 for x in mun if x['properties']['uf'] == uf))
+            except Exception as ex:
+                log('aviso: IBGE', uf, ex)
+        if est:
+            save('territorios/estados.geojson', {'type': 'FeatureCollection', 'features': est})
+        if mun:
+            save('territorios/municipios.geojson', {'type': 'FeatureCollection', 'features': mun})
+        status['ibge'] = f'{len(est)} estados, {len(mun)} municípios'
+    for key, (label, url, layer) in WFS_TERR.items():
+        if fresh(key):
+            continue
+        try:
+            feats = _wfs_all(url, layer, bbox)
+            log(label, layer, 'feições recebidas', len(feats), 'campos:', list((feats[0].get('properties') or {}).keys())[:25] if feats else [])
+            kp = lambda p, key=key: {'id': str(p.get('id') or p.get('gid') or p.get('terrai_cod') or p.get('cd_cnuc') or ''), 'nome': _pick(p, NAME_KEYS[key]),
+                                     **{k: str(v) for k, v in p.items() if k.lower() in EXTRA_KEYS[key] and v not in (None, '')}}
+            out = _prep_geoms(feats, biome, 0.003, kp)
+            if out:
+                save(f'territorios/{key}.geojson', {'type': 'FeatureCollection', 'features': out, 'source': label, 'layer': layer})
+            status[key] = f'{len(out)} no bioma'
+        except Exception as ex:
+            log('aviso:', label, ex)
+            status[key] = f'erro: {ex}'[:200]
+    # contagem de focos das últimas 72 h por território
+    pts = [(Point(p[1], p[0]), p[3]) for p in (points or [])]
+    for name in ['estados', 'municipios', 'tis', 'ucs']:
+        f = path(f'territorios/{name}.geojson')
+        if not os.path.exists(f):
+            continue
+        doc = json.load(open(f, encoding='utf-8'))
+        geoms = [shape(x['geometry']) for x in doc['features']]
+        tree = STRtree(geoms)
+        counts = [{'INPE': 0, 'FIRMS': 0} for _ in geoms]
+        for pt, src in pts:
+            for idx in tree.query(pt, predicate='intersects'):
+                counts[int(idx)][src] = counts[int(idx)].get(src, 0) + 1
+        for x, c in zip(doc['features'], counts):
+            x['properties']['focos72h'] = c
+        doc['generated'] = NOW.isoformat(timespec='minutes')
+        save(f'territorios/{name}.geojson', doc)
+    if not any(os.path.exists(path(f'territorios/{n}.geojson')) for n in ['estados', 'municipios', 'tis', 'ucs']):
+        raise RuntimeError('nenhuma camada territorial obtida')
+    return status
+
+
 # ---------------------------------------------------------------- execução
 def run(name, meta, fn, *a):
     t0 = time.time()
@@ -625,6 +754,7 @@ def main():
         pts = (inpe_pts if inpe_pts is not None else keep_old('INPE')) + (firms_pts if firms_pts is not None else keep_old('FIRMS'))
         save('recent_points.json', {'window_hours': 72, 'generated': NOW.isoformat(timespec='minutes'),
                                     'fields': ['lat', 'lon', 'sensor', 'fonte', 'utc'], 'points': pts[:40000]})
+        run('territorios', meta, territorios, pts, gj)
     run('mapbiomas', meta, mapbiomas)
     meta['generated'] = NOW.isoformat(timespec='minutes')
     meta['sample'] = False
