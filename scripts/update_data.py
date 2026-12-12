@@ -588,9 +588,13 @@ def mapbiomas_monitor():
         ms = [round(got.get(m, 0.0)) for m in range(1, 13)]
         monthly[str(y)] = ms
         annual[str(y)] = sum(ms)
+    ly = max(monthly) if monthly else str(YEAR)
+    lm = max([i + 1 for i, v in enumerate(monthly.get(ly, [])) if v] or [1])
+    through = (dt.date(int(ly), lm, 28) + dt.timedelta(days=4)).replace(day=1) - dt.timedelta(days=1)
+    through = through.isoformat()
     save('mapbiomas_monitor.json', {'biome': 'Amazônia', 'unit': 'ha', 'source': 'MapBiomas Monitor do Fogo',
                                     'source_url': 'https://plataforma.monitorfogo.mapbiomas.org/', 'preliminary': True,
-                                    'through': TODAY.isoformat(), 'annual': annual, 'monthly': monthly,
+                                    'through': through, 'annual': annual, 'monthly': monthly,
                                     'monitor_vs_colecao': {y: {'monitor': v, 'colecao': col.get('annual', {}).get(y)} for y, v in check.items()}})
 
 
