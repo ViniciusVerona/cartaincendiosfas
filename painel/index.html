@@ -481,7 +481,7 @@ table(document.getElementById('tbSmoke'),[t('colCity'),t('colNow'),t('colMean'),
 function renderSources(){var ul=document.getElementById('srcList'),meta=(D.meta&&D.meta.sources)||{};
 var keys=['inpe_referencia','inpe_todos_satelites','inpe_72h','nasa_firms','limite_bioma','mapbiomas','mapbiomas_monitor'];
 ul.innerHTML=keys.map(function(k){var m=meta[k]||{},st=m.status||'–';var extra=m.updated?' · '+t('updated',{d:fdt(m.updated)}):(m.last_ok?' · '+t('lastok',{d:fdt(m.last_ok)}):'');
-return '<li style="margin-bottom:8px">'+esc(t('s_'+k))+' <a href="'+SRC_LINKS[k]+'" target="_blank" rel="noopener">'+esc(SRC_LINKS[k].replace(/^https:\/\//,'').split('/')[0])+'</a><span class="status '+esc(st)+'">'+esc(st)+'</span>'+esc(extra)+'</li>';}).join('')
+return '<li style="margin-bottom:8px;overflow-wrap:anywhere">'+esc(t('s_'+k))+' <a href="'+SRC_LINKS[k]+'" target="_blank" rel="noopener">'+esc(SRC_LINKS[k].replace(/^https:\/\//,'').split('/')[0])+'</a><span class="status '+esc(st)+'">'+esc(st)+'</span>'+esc(extra)+'</li>';}).join('')
 +'<li>'+esc(t('s_cams'))+' <a href="'+SRC_LINKS.cams+'" target="_blank" rel="noopener">open-meteo.com</a> · CAMS / Open-Meteo</li>';
 document.getElementById('genNote').textContent=D.meta&&D.meta.generated?t('gen',{d:fdt(D.meta.generated)}):'';}
 
