@@ -563,7 +563,7 @@ def mapbiomas_monitor():
     """MapBiomas Monitor do Fogo (mensal, Sentinel-2/Landsat): anos ainda não cobertos pela Coleção (ex.: 2026)."""
     col = load('mapbiomas.json', {}) or {}
     last = max([int(y) for y in col.get('annual', {})] or [YEAR - 1])
-    annual, monthly = {}, {}
+    annual, monthly, check = {}, {}, {}
     for y in range(last + 1, YEAR + 1):
         mend = 12 if y < YEAR else TODAY.month
         urls = [f'{MONITOR_API}/territories/biome/1/statistics?year={y}&monthStart=1&monthEnd={mend}&grouping=biome',
@@ -575,6 +575,9 @@ def mapbiomas_monitor():
                 r = get(u, timeout=90, tries=2)
                 js = r.json()
                 got = _monitor_monthly(js, y)
+                prev = _monitor_monthly(js, last)
+                if prev:
+                    check[str(last)] = round(sum(prev.values()))
                 log('Monitor do Fogo', u, '→', got if got else ('sem meses; amostra: ' + r.text[:400]))
                 if got:
                     break
@@ -587,7 +590,8 @@ def mapbiomas_monitor():
         annual[str(y)] = sum(ms)
     save('mapbiomas_monitor.json', {'biome': 'Amazônia', 'unit': 'ha', 'source': 'MapBiomas Monitor do Fogo',
                                     'source_url': 'https://plataforma.monitorfogo.mapbiomas.org/', 'preliminary': True,
-                                    'through': TODAY.isoformat(), 'annual': annual, 'monthly': monthly})
+                                    'through': TODAY.isoformat(), 'annual': annual, 'monthly': monthly,
+                                    'monitor_vs_colecao': {y: {'monitor': v, 'colecao': col.get('annual', {}).get(y)} for y, v in check.items()}})
 
 
 def parse_mapbiomas_table(df, annual, monthly):
