@@ -71,6 +71,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 footer{padding:36px 0 48px;color:var(--muted);font-size:14px;border-top:1px solid #2F4520}
 .leaflet-container{background:#141F0C;font:13px Inter,sans-serif}
+.leaflet-control-layers-expanded{padding:6px 10px;max-height:70%;overflow:auto}.leaflet-control-layers label{margin:2px 0}.leaflet-control-layers-separator{margin:4px 0}.leaflet-touch .leaflet-control-layers-toggle{width:40px;height:40px}
 @media (max-width:520px){.grid2{grid-template-columns:1fr}#map{height:420px}.kpi .v{font-size:34px}.wrap{padding:0 16px}}
 </style>
 </head>
@@ -141,11 +142,11 @@ footer{padding:36px 0 48px;color:var(--muted);font-size:14px;border-top:1px soli
 <div class="card">
 <fieldset class="controls" style="border:0;padding:0;margin:0 0 6px">
 <legend class="sr" data-t="mapFilters"></legend>
-<label><input type="checkbox" id="srcINPE" checked> INPE</label>
-<label><input type="checkbox" id="srcFIRMS" checked> NASA FIRMS</label>
+<label><input type="checkbox" id="srcINPE" checked autocomplete="off"> INPE</label>
+<label><input type="checkbox" id="srcFIRMS" checked autocomplete="off"> NASA FIRMS</label>
 <span style="width:1px;height:24px;background:var(--line)"></span>
-<label><input type="checkbox" class="fam" value="MODIS" checked><span class="sw" style="background:var(--s1);border-radius:50%"></span> MODIS</label>
-<label><input type="checkbox" class="fam" value="VIIRS" checked><span class="sw" style="background:var(--s2);border-radius:50%"></span> VIIRS</label>
+<label><input type="checkbox" class="fam" value="MODIS" checked autocomplete="off"><span class="sw" style="background:var(--s1);border-radius:50%"></span> MODIS</label>
+<label><input type="checkbox" class="fam" value="VIIRS" checked autocomplete="off"><span class="sw" style="background:var(--s2);border-radius:50%"></span> VIIRS</label>
 </fieldset>
 <p class="note" id="mapCount" style="margin:0 0 10px"></p>
 <div id="map" role="region" aria-label="Mapa"></div>
@@ -318,7 +319,10 @@ function bindTips(svg){svg.querySelectorAll('[data-tip]').forEach(function(m){
 m.addEventListener('mousemove',function(e){showTip(m.getAttribute('data-tip'),e.clientX,e.clientY);});
 m.addEventListener('mouseleave',hideTip);
 m.addEventListener('focus',function(){var r=m.getBoundingClientRect();showTip(m.getAttribute('data-tip'),r.left+r.width/2,r.top);});
-m.addEventListener('blur',hideTip);});}
+m.addEventListener('blur',hideTip);
+m.addEventListener('touchstart',function(e){var t=e.touches[0];showTip(m.getAttribute('data-tip'),t.clientX,t.clientY);},{passive:true});});}
+window.addEventListener('scroll',hideTip,{passive:true});
+document.addEventListener('touchstart',function(e){if(!(e.target.closest&&e.target.closest('[data-tip]')))hideTip();},{passive:true});
 
 /* ---------- mini chart lib (SVG) ---------- */
 function niceMax(v){if(!(v>0))return 1;var p=Math.pow(10,Math.floor(Math.log10(v)));var n=v/p;return (n<=1?1:n<=2?2:n<=2.5?2.5:n<=5?5:10)*p;}
@@ -438,7 +442,7 @@ return P.filter(function(p){return src[p[3]]&&fams[fam(p[2])];});}
 function renderMap(){var el=document.getElementById('map');var P=filteredPoints(),total=(D.pts&&D.pts.points||[]).length;
 document.getElementById('mapCount').textContent=t('mapCount',{n:nf(P.length),t:nf(total)});
 if(window.L){if(!map){map=L.map(el,{preferCanvas:true,scrollWheelZoom:false}).setView([-5,-60],5);
-var E='https://server.arcgisonline.com/ArcGIS/rest/services/';var dark=L.layerGroup([L.tileLayer(E+'Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',{attribution:'Tiles © Esri — Esri, HERE, Garmin, © OpenStreetMap contributors',maxZoom:16}),L.tileLayer(E+'Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',{maxZoom:16})]).addTo(map);var sat=L.tileLayer(E+'World_Imagery/MapServer/tile/{z}/{y}/{x}',{attribution:'Tiles © Esri — Esri, Maxar, Earthstar Geographics, GIS User Community',maxZoom:17});var bl={};bl[t('baseDark')]=dark;bl[t('baseSat')]=sat;map.createPane('terr');map.getPane('terr').style.zIndex=350;var TSTY={estados:{color:'#EEF0EA',weight:2,fill:false,opacity:.9},municipios:{color:'#B5C2A8',weight:.6,fillOpacity:0,opacity:.7},tis:{color:'#F9D062',weight:1.2,fillColor:'#F9D062',fillOpacity:.12},ucs:{color:'#82BC45',weight:1.2,fillColor:'#82BC45',fillOpacity:.12}};function terrLayer(k){var lyr=L.geoJSON(null,{pane:'terr',style:TSTY[k],onEachFeature:function(f,l){var p=f.properties||{},c=p.focos72h||{};var ex=['categoria','esfera','no_grupo_etnico','ds_fase_ti'].filter(function(x){return p[x];}).map(function(x){return esc(p[x]);}).join(' · ');l.bindTooltip('<b>'+esc(p.nome||'')+'</b>'+(p.uf&&k==='municipios'?' ('+esc(p.uf)+')':'')+(ex?'<br>'+ex:'')+'<br>'+t('focos72')+': INPE '+nf(c.INPE||0)+' · NASA FIRMS '+nf(c.FIRMS||0),{sticky:true});}});var loaded=false;lyr.on('add',function(){if(loaded)return;loaded=true;getJSON('territorios/'+k+'.geojson').then(function(g){if(g){lyr.addData(g);TDATA[k]={g:g,lyr:lyr};}}).catch(function(){loaded=false;});});TLYR[k]=lyr;return lyr;}var ov={};ov[t('lyrStates')]=terrLayer('estados');ov[t('lyrMun')]=terrLayer('municipios');ov[t('lyrTI')]=terrLayer('tis');ov[t('lyrUC')]=terrLayer('ucs');var bOut=null;if(D.biome){var outer={type:'FeatureCollection',features:D.biome.features.map(function(f){var g=f.geometry,ps=g.type==='MultiPolygon'?g.coordinates:[g.coordinates];ps=ps.filter(function(pl){var r=pl[0],a=0;for(var i=0,j=r.length-1;i<r.length;j=i++)a+=(r[j][0]+r[i][0])*(r[j][1]-r[i][1]);return Math.abs(a/2)>0.5;}).map(function(pl){return [pl[0]];});return {type:'Feature',properties:{},geometry:{type:'MultiPolygon',coordinates:ps}};})};bOut=L.geoJSON(outer,{pane:'terr',interactive:false,style:{color:'#E68F17',weight:1.6,dashArray:'6 5',fill:false,opacity:.9}});ov[t('lyrBiome')]=bOut;}ov[t('lyrStates')].addTo(map);L.control.layers(bl,ov,{collapsed:false}).addTo(map);map.on('click',function(e){showInfo(e.latlng,null);});
+var E='https://server.arcgisonline.com/ArcGIS/rest/services/';var dark=L.layerGroup([L.tileLayer(E+'Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',{attribution:'Tiles © Esri — Esri, HERE, Garmin, © OpenStreetMap contributors',maxZoom:16}),L.tileLayer(E+'Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',{maxZoom:16})]).addTo(map);var sat=L.tileLayer(E+'World_Imagery/MapServer/tile/{z}/{y}/{x}',{attribution:'Tiles © Esri — Esri, Maxar, Earthstar Geographics, GIS User Community',maxZoom:17});var bl={};bl[t('baseDark')]=dark;bl[t('baseSat')]=sat;map.createPane('terr');map.getPane('terr').style.zIndex=350;var TSTY={estados:{color:'#EEF0EA',weight:2,fill:false,opacity:.9},municipios:{color:'#B5C2A8',weight:.6,fillOpacity:0,opacity:.7},tis:{color:'#F9D062',weight:1.2,fillColor:'#F9D062',fillOpacity:.12},ucs:{color:'#82BC45',weight:1.2,fillColor:'#82BC45',fillOpacity:.12}};function terrLayer(k){var lyr=L.geoJSON(null,{pane:'terr',style:TSTY[k],onEachFeature:function(f,l){var p=f.properties||{},c=p.focos72h||{};var ex=['categoria','esfera','no_grupo_etnico','ds_fase_ti'].filter(function(x){return p[x];}).map(function(x){return esc(p[x]);}).join(' · ');l.bindTooltip('<b>'+esc(p.nome||'')+'</b>'+(p.uf&&k==='municipios'?' ('+esc(p.uf)+')':'')+(ex?'<br>'+ex:'')+'<br>'+t('focos72')+': INPE '+nf(c.INPE||0)+' · NASA FIRMS '+nf(c.FIRMS||0),{sticky:true});}});var loaded=false;lyr.on('add',function(){if(loaded)return;loaded=true;getJSON('territorios/'+k+'.geojson').then(function(g){if(g){lyr.addData(g);TDATA[k]={g:g,lyr:lyr};}}).catch(function(){loaded=false;});});TLYR[k]=lyr;return lyr;}var ov={};ov[t('lyrStates')]=terrLayer('estados');ov[t('lyrMun')]=terrLayer('municipios');ov[t('lyrTI')]=terrLayer('tis');ov[t('lyrUC')]=terrLayer('ucs');var bOut=null;if(D.biome){var outer={type:'FeatureCollection',features:D.biome.features.map(function(f){var g=f.geometry,ps=g.type==='MultiPolygon'?g.coordinates:[g.coordinates];ps=ps.filter(function(pl){var r=pl[0],a=0;for(var i=0,j=r.length-1;i<r.length;j=i++)a+=(r[j][0]+r[i][0])*(r[j][1]-r[i][1]);return Math.abs(a/2)>0.5;}).map(function(pl){return [pl[0]];});return {type:'Feature',properties:{},geometry:{type:'MultiPolygon',coordinates:ps}};})};bOut=L.geoJSON(outer,{pane:'terr',interactive:false,style:{color:'#E68F17',weight:1.6,dashArray:'6 5',fill:false,opacity:.9}});ov[t('lyrBiome')]=bOut;}ov[t('lyrStates')].addTo(map);L.control.layers(bl,ov,{collapsed:window.innerWidth<760}).addTo(map);map.on('click',function(e){showInfo(e.latlng,null);});
 }
 if(layers)map.removeLayer(layers);layers=L.layerGroup();
 P.forEach(function(p){L.circleMarker([p[0],p[1]],{radius:3.5,color:'#1C2C11',weight:1,fillColor:FAMC[fam(p[2])],fillOpacity:.9,bubblingMouseEvents:false}).on('click',function(ev){showInfo(ev.latlng,p);}).addTo(layers);});
@@ -487,8 +491,8 @@ document.querySelectorAll('.langs button').forEach(function(b){b.addEventListene
 var u=new URL(location.href);u.searchParams.set('lang',lang);history.replaceState(null,'',u);renderAll();});});
 document.getElementById('satSel').addEventListener('change',renderSerie);
 document.getElementById('citySel').addEventListener('change',renderSmoke);
-['srcINPE','srcFIRMS'].forEach(function(id){document.getElementById(id).addEventListener('change',renderMap);});
-document.querySelectorAll('.fam').forEach(function(c){c.addEventListener('change',renderMap);});
+['srcINPE','srcFIRMS'].forEach(function(id){var c=document.getElementById(id);c.checked=true;c.addEventListener('change',renderMap);});
+document.querySelectorAll('.fam').forEach(function(c){c.checked=true;c.addEventListener('change',renderMap);});
 var rt;window.addEventListener('resize',function(){clearTimeout(rt);rt=setTimeout(function(){renderSerie();renderMensal();renderFirms();renderMB();renderSmoke();if(!window.L)renderMap();},200);});
 
 function start(){getJSON('meta.json').then(function(meta){var hasB=meta&&meta.sources&&meta.sources.limite_bioma&&(meta.sources.limite_bioma.status==='ok'||meta.sources.limite_bioma.last_ok);
