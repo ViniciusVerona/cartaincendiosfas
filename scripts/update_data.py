@@ -29,7 +29,10 @@ FIRST_REF_YEAR = 2003
 UA = {'User-Agent': 'alianca-incendios-zero-painel/1.0 (+https://github.com/ViniciusVerona/cartaincendiosfas)'}
 # Extensão aproximada do bioma Amazônia (W,S,E,N), usada no pedido à FIRMS antes do recorte pelo polígono.
 AMZ_BBOX = (-74.1, -16.7, -43.8, 5.4)
-FIRMS_SOURCES = ['MODIS_NRT', 'VIIRS_SNPP_NRT', 'VIIRS_NOAA20_NRT', 'VIIRS_NOAA21_NRT']
+FIRMS_SOURCES = ['MODIS_NRT', 'VIIRS_SNPP_NRT', 'VIIRS_NOAA20_NRT']
+# sensores mantidos (série longa, contínua e ativa) → primeiro ano completo
+KEEP_SATS = {'AQUA_M-T': 2003, 'TERRA_M-M': 2001, 'NPP-375': 2012, 'NOAA-20': 2019}
+MONITOR_API = 'https://plataforma.monitorfogo.mapbiomas.org/api'
 MAPBIOMAS_MONTHLY_ZIP = 'https://brasil.mapbiomas.org/wp-content/uploads/sites/3/2026/12/MAPBIOMAS-BRAZIL-FIRE-MONTHLY_BURNED_AREAS-COLLECTION_5.1-MULTIPLE_TERRITORIES.zip'
 MAPBIOMAS_STATS_PAGE = 'https://brasil.mapbiomas.org/en/estatisticas/'
 BIOME_CANDIDATES = [
@@ -315,7 +318,9 @@ def inpe_all_sats(backfill, sat_cur):
     sats = sorted({s for v in by_year.values() for s in v})
     save('inpe_sats.json', {
         'biome': 'Amazônia', 'current_year': YEAR, 'through': TODAY.isoformat(),
-        'satellites': {s: {y: by_year[y].get(s, 0) for y in sorted(by_year) if by_year[y].get(s)} for s in sats},
+        'first_complete_year': KEEP_SATS,
+        'satellites': {s: {y: by_year[y].get(s, 0) for y in sorted(by_year) if by_year[y].get(s) and int(y) >= KEEP_SATS[s]}
+                       for s in sats if s in KEEP_SATS},
     })
 
 
@@ -332,6 +337,7 @@ def inpe_recent():
         dest = download(INPE + 'diario/Brasil/' + name, os.path.join(CACHE, 'inpe', name))
         for df in iter_amazon(dest, need=('dt', 'sat', 'lat', 'lon')):
             df = df[df['dt'] >= pd.Timestamp(since)]
+            df = df[df['sat'].isin(list(KEEP_SATS))]
             for r in df.itertuples(index=False):
                 try:
                     pts.append([round(float(r.lat), 3), round(float(r.lon), 3), r.sat, 'INPE', r.dt.strftime('%Y-%m-%dT%H:%MZ')])
@@ -526,6 +532,62 @@ def mapbiomas():
     save('mapbiomas.json', {'biome': 'Amazônia', 'unit': 'ha', 'collection': m.group(1) if m else None, 'source_url': url,
                             'annual': {k: round(v) for k, v in sorted(annual.items())},
                             'monthly': {k: [round(x) if x else 0 for x in v] for k, v in sorted(monthly.items())}})
+
+
+def _monitor_monthly(js, year):
+    """Extrai {mês: ha} de qualquer lista de dicts com month/areaHa (formato da API do Monitor do Fogo)."""
+    out = {}
+    def walk(o):
+        if isinstance(o, list):
+            for it in o:
+                if isinstance(it, dict) and 'month' in it and any(k in it for k in ('areaHa', 'area', 'value')):
+                    if str(it.get('year', year)) != str(year):
+                        continue
+                    a = it.get('areaHa', it.get('area', it.get('value')))
+                    try:
+                        out[int(it['month'])] = out.get(int(it['month']), 0.0) + float(a or 0)
+                    except Exception:
+                        pass
+                else:
+                    walk(it)
+        elif isinstance(o, dict):
+            for k, v in o.items():
+                if k in ('landCover', 'ranking'):
+                    continue
+                walk(v)
+    walk(js)
+    return out
+
+
+def mapbiomas_monitor():
+    """MapBiomas Monitor do Fogo (mensal, Sentinel-2/Landsat): anos ainda não cobertos pela Coleção (ex.: 2026)."""
+    col = load('mapbiomas.json', {}) or {}
+    last = max([int(y) for y in col.get('annual', {})] or [YEAR - 1])
+    annual, monthly = {}, {}
+    for y in range(last + 1, YEAR + 1):
+        mend = 12 if y < YEAR else TODAY.month
+        urls = [f'{MONITOR_API}/territories/biome/1/statistics?year={y}&monthStart=1&monthEnd={mend}&grouping=biome',
+                f'{MONITOR_API}/territories/biome/1/statistics?year={y}&monthStart=1&monthEnd={mend}&grouping=biome&landCover=false',
+                f'{MONITOR_API}/statistics/time-series/biome/1/biome?monthStart=1&monthEnd=12']
+        got = {}
+        for u in urls:
+            try:
+                r = get(u, timeout=90, tries=2)
+                js = r.json()
+                got = _monitor_monthly(js, y)
+                log('Monitor do Fogo', u, '→', got if got else ('sem meses; amostra: ' + r.text[:400]))
+                if got:
+                    break
+            except Exception as e:
+                log('aviso: Monitor do Fogo', u, e)
+        if not got:
+            raise RuntimeError(f'Monitor do Fogo sem dados para {y}')
+        ms = [round(got.get(m, 0.0)) for m in range(1, 13)]
+        monthly[str(y)] = ms
+        annual[str(y)] = sum(ms)
+    save('mapbiomas_monitor.json', {'biome': 'Amazônia', 'unit': 'ha', 'source': 'MapBiomas Monitor do Fogo',
+                                    'source_url': 'https://plataforma.monitorfogo.mapbiomas.org/', 'preliminary': True,
+                                    'through': TODAY.isoformat(), 'annual': annual, 'monthly': monthly})
 
 
 def parse_mapbiomas_table(df, annual, monthly):
@@ -756,6 +818,7 @@ def main():
                                     'fields': ['lat', 'lon', 'sensor', 'fonte', 'utc'], 'points': pts[:40000]})
         run('territorios', meta, territorios, pts, gj)
     run('mapbiomas', meta, mapbiomas)
+    run('mapbiomas_monitor', meta, mapbiomas_monitor)
     meta['generated'] = NOW.isoformat(timespec='minutes')
     meta['sample'] = False
     save('meta.json', meta)
