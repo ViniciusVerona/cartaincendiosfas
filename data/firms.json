@@ -1,1 +1,1 @@
-{"biome":"Amazônia","clipped_to_biome":true,"days":3,"daily_by_sensor":{"MODIS (Aqua/Terra)":{"2026-12-13":837,"2026-12-14":238,"2026-12-15":29},"VIIRS S-NPP":{},"VIIRS NOAA-20":{"2026-12-13":2392,"2026-12-14":2245,"2026-12-15":785}},"bbox":[-74.1,-16.7,-43.8,5.4]}
+{"biome":"Amazônia","clipped_to_biome":true,"days":3,"daily_by_sensor":{"MODIS (Aqua/Terra)":{"2026-12-14":238,"2026-12-15":1161},"VIIRS S-NPP":{},"VIIRS NOAA-20":{"2026-12-14":2245,"2026-12-15":2631}},"bbox":[-74.1,-16.7,-43.8,5.4]}
